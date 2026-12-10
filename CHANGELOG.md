@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`keys get` and `keys create` never print a key's value.** They printed it
+  by default, which is how a key value can reach an agent transcript or a CI
+  log. Both now deliver the value only to a destination you name:
+  `--to-file <path>` (created with mode 0600; `--overwrite` replaces a file)
+  or `--to-command <cmd>` (the value on the command's stdin). `keys get` shows
+  whether a value is available, and `keys create --output plain` drops the
+  value column, so a script that read the value from it moves to `--to-file`
+  or `--to-command`.
+
 ### Changed
 
 - **Migrated all commands off deprecated New Relic APIs onto NerdGraph.**

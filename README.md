@@ -606,6 +606,40 @@ DEF456...                               production-web          APPLICATION     
 
 ---
 
+### keys
+
+Manage New Relic API keys (user and ingest keys).
+
+**Aliases:** `key`
+
+No `keys` command prints a key's value. `keys get` and `keys create` deliver
+it only where you send it, because a terminal cannot tell a person from an
+agent transcript or a CI log:
+
+| Flag | Description |
+|------|-------------|
+| `--to-file <path>` | Write the value to a new file created with mode 0600 |
+| `--overwrite` | Let `--to-file` replace an existing file |
+| `--to-command <cmd>` | Run this shell command with the value on its stdin |
+
+Pass at most one of `--to-file` and `--to-command`. New Relic returns a user
+key's value only to the user who owns it; for anyone else `keys get` says so
+and delivers nothing.
+
+```bash
+nrq keys list --type user
+nrq keys get <key-id>                           # details; the value is not printed
+nrq keys get <key-id> --to-file ./key           # the value, in a file only you can read
+nrq keys create --type user --name "ci" --to-command '<command that reads the value on stdin>'
+nrq keys update <key-id> --notes "rotated"
+nrq keys delete <key-id> --type user --force
+```
+
+Without a destination, `keys create` prints the new key's ID and how to read
+its value later (`nrq keys get <key-id> --to-file <path>`).
+
+---
+
 ### logs link
 
 Generate a New Relic deep link that opens the log viewer with a Lucene filter query pre-populated.

@@ -9,6 +9,7 @@ import (
 	"github.com/open-cli-collective/newrelic-cli/api"
 	"github.com/open-cli-collective/newrelic-cli/internal/cmd/root"
 	"github.com/open-cli-collective/newrelic-cli/internal/confirm"
+	"github.com/open-cli-collective/newrelic-cli/internal/secretout"
 	"github.com/open-cli-collective/newrelic-cli/internal/view"
 )
 
@@ -21,7 +22,13 @@ func Register(rootCmd *cobra.Command, opts *root.Options) {
 		Long: `Manage New Relic API keys (user and ingest keys).
 
 Wraps the NerdGraph apiAccess API to list, inspect, create, update,
-and delete API keys without hand-crafting GraphQL.`,
+and delete API keys without hand-crafting GraphQL.
+
+No keys command prints a key's value. 'keys get' and 'keys create' deliver
+it only where you send it: --to-file <path> (created with mode 0600) or
+--to-command <cmd> (the value on the command's stdin). A terminal cannot
+tell a person from an agent transcript or a CI log, so the destination is
+always explicit.`,
 	}
 
 	keysCmd.AddCommand(newListCmd(opts))
@@ -90,8 +97,11 @@ func runList(opts *listOptions) error {
 		keys = keys[:opts.limit]
 	}
 
-	v := opts.View()
+	return renderList(opts.View(), keys)
+}
 
+// renderList prints one row per key. It has no column for a key's value.
+func renderList(v *view.View, keys []api.ApiAccessKey) error {
 	if len(keys) == 0 {
 		v.Println("No API keys found")
 		return nil
@@ -117,6 +127,7 @@ func runList(opts *listOptions) error {
 type getOptions struct {
 	*root.Options
 	keyType string
+	sink    secretout.Sink
 }
 
 func newGetCmd(opts *root.Options) *cobra.Command {
@@ -127,9 +138,14 @@ func newGetCmd(opts *root.Options) *cobra.Command {
 		Short: "Get details for an API key",
 		Long: `Get details for a specific API key.
 
-If --type is not specified, tries USER then INGEST to find the key.`,
-		Example: `  nrq keys get NRAK-XXXXXXXXXXXX
-  nrq keys get NRAK-XXXXXXXXXXXX --type user`,
+If --type is not specified, tries USER then INGEST to find the key.
+
+The key's value is never printed. --to-file or --to-command delivers it;
+New Relic returns a user key's value only to the user who owns it.`,
+		Example: `  nrq keys get <key-id>
+  nrq keys get <key-id> --type user
+  nrq keys get <key-id> --to-file ./key
+  nrq keys get <key-id> --to-command 'op item edit <item> --template /dev/stdin'`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runGet(getOpts, args[0])
@@ -137,11 +153,15 @@ If --type is not specified, tries USER then INGEST to find the key.`,
 	}
 
 	cmd.Flags().StringVarP(&getOpts.keyType, "type", "t", "", "Key type: user or ingest (auto-detected if omitted)")
+	secretout.AddFlags(cmd, &getOpts.sink)
 
 	return cmd
 }
 
 func runGet(opts *getOptions, keyID string) error {
+	if err := opts.sink.Check(); err != nil {
+		return err
+	}
 	client, err := opts.APIClient()
 	if err != nil {
 		return err
@@ -162,8 +182,17 @@ func runGet(opts *getOptions, keyID string) error {
 		return err
 	}
 
-	v := opts.View()
+	if opts.sink.Named() {
+		if err := deliver(opts.Options, opts.sink, key); err != nil {
+			return err
+		}
+	}
+	return renderGet(opts.View(), key)
+}
 
+// renderGet prints a key's details. It never prints the key's value, only
+// whether the API returned one.
+func renderGet(v *view.View, key *api.ApiAccessKey) error {
 	switch v.Format {
 	case "plain":
 		return v.Plain([][]string{
@@ -177,13 +206,40 @@ func runGet(opts *getOptions, keyID string) error {
 			v.Print("Ingest Type: %s\n", key.IngestType)
 		}
 		if key.Key != "" {
-			v.Print("Key:         %s\n", key.Key)
+			v.Print("Key:         %s\n", valueNote(key))
 		}
 		if key.Notes != "" {
 			v.Print("Notes:       %s\n", key.Notes)
 		}
 		return nil
 	}
+}
+
+// valueNote says what the API returned for a key's value, without it.
+func valueNote(key *api.ApiAccessKey) string {
+	if !fullValue(key) {
+		return "(not printed; New Relic returns this key's value only to its owner)"
+	}
+	return "(not printed; --to-file or --to-command delivers it)"
+}
+
+// fullValue reports whether the API returned the key's whole value. For a
+// user key the caller does not own, New Relic returns a shortened value
+// ending in "...", which is no use to deliver.
+func fullValue(key *api.ApiAccessKey) bool {
+	return key.Key != "" && !strings.HasSuffix(key.Key, "...")
+}
+
+// deliver sends a key's value to the sink and says where on stderr.
+func deliver(opts *root.Options, sink secretout.Sink, key *api.ApiAccessKey) error {
+	if !fullValue(key) {
+		return fmt.Errorf("the API did not return the value of key %s to this user; New Relic returns a user key's value only to its owner", key.ID)
+	}
+	if err := sink.Write([]byte(key.Key), opts.Stdout, opts.Stderr); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(opts.Stderr, sink.Describe())
+	return nil
 }
 
 // --- create ---
@@ -196,6 +252,7 @@ type createOptions struct {
 	account    int
 	userID     int
 	ingestType string
+	sink       secretout.Sink
 }
 
 func newCreateCmd(opts *root.Options) *cobra.Command {
@@ -209,9 +266,16 @@ func newCreateCmd(opts *root.Options) *cobra.Command {
 For user keys, the current user is used by default. Use --user-id to
 create a key for a different user.
 
-For ingest keys, --ingest-type is required (license or browser).`,
-		Example: `  # Create a user key
-  nrq keys create --type user --name "my-key" --notes "For automation"
+For ingest keys, --ingest-type is required (license or browser).
+
+The new key's value is never printed. --to-file or --to-command delivers
+it; without either, read it later with 'nrq keys get <key-id> --to-file
+<path>' (a user key's value is returned only to its owner).`,
+		Example: `  # Create a user key and write its value to a file only you can read
+  nrq keys create --type user --name "my-key" --notes "For automation" --to-file ./my-key
+
+  # Create a user key and hand its value straight to a secret store
+  nrq keys create --type user --name "my-key" --to-command '<command that reads the value on stdin>'
 
   # Create a user key for a specific account
   nrq keys create --type user --name "my-key" --account 12345
@@ -232,6 +296,7 @@ For ingest keys, --ingest-type is required (license or browser).`,
 	cmd.Flags().IntVar(&createOpts.account, "account", 0, "Account ID (defaults to configured account)")
 	cmd.Flags().IntVar(&createOpts.userID, "user-id", 0, "User ID for user keys (defaults to current user)")
 	cmd.Flags().StringVar(&createOpts.ingestType, "ingest-type", "", "Ingest type for ingest keys: license or browser")
+	secretout.AddFlags(cmd, &createOpts.sink)
 	cmd.MarkFlagRequired("type")
 	cmd.MarkFlagRequired("name")
 
@@ -239,6 +304,10 @@ For ingest keys, --ingest-type is required (license or browser).`,
 }
 
 func runCreate(opts *createOptions) error {
+	// A destination that cannot be written fails before the key exists.
+	if err := opts.sink.Check(); err != nil {
+		return err
+	}
 	client, err := opts.APIClient()
 	if err != nil {
 		return err
@@ -282,11 +351,22 @@ func runCreate(opts *createOptions) error {
 	}
 
 	v := opts.View()
+	if err := renderCreate(v, key); err != nil {
+		return err
+	}
+	if opts.sink.Named() {
+		return deliver(opts.Options, opts.sink, key)
+	}
+	v.Warning("The key's value was not printed. Read it with: nrq keys get %s --to-file <path>", key.ID)
+	return nil
+}
 
+// renderCreate prints a new key's details, never its value.
+func renderCreate(v *view.View, key *api.ApiAccessKey) error {
 	switch v.Format {
 	case "plain":
 		return v.Plain([][]string{
-			{key.ID, key.Name, key.Type, key.Key},
+			{key.ID, key.Name, key.Type},
 		})
 	default:
 		v.Success("API key created successfully")
@@ -295,9 +375,6 @@ func runCreate(opts *createOptions) error {
 		v.Print("Type: %s\n", key.Type)
 		if key.IngestType != "" {
 			v.Print("Ingest Type: %s\n", key.IngestType)
-		}
-		if key.Key != "" {
-			v.Print("Key:  %s\n", key.Key)
 		}
 		return nil
 	}
@@ -322,9 +399,9 @@ func newUpdateCmd(opts *root.Options) *cobra.Command {
 
 If --type is not specified, the key type is auto-detected.
 Only the specified fields will be modified.`,
-		Example: `  nrq keys update NRAK-XXXXXXXXXXXX --name "new-name"
-  nrq keys update NRAK-XXXXXXXXXXXX --name "new-name" --notes "updated notes"
-  nrq keys update NRAK-XXXXXXXXXXXX --notes "new notes" --type user`,
+		Example: `  nrq keys update <key-id> --name "new-name"
+  nrq keys update <key-id> --name "new-name" --notes "updated notes"
+  nrq keys update <key-id> --notes "new notes" --type user`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUpdate(updateOpts, args[0], cmd)
@@ -371,8 +448,11 @@ func runUpdate(opts *updateOptions, keyID string, cmd *cobra.Command) error {
 		return err
 	}
 
-	v := opts.View()
+	return renderUpdate(opts.View(), key)
+}
 
+// renderUpdate prints an updated key's details, never its value.
+func renderUpdate(v *view.View, key *api.ApiAccessKey) error {
 	switch v.Format {
 	case "plain":
 		return v.Plain([][]string{
@@ -407,9 +487,9 @@ func newDeleteCmd(opts *root.Options) *cobra.Command {
 
 If --type is specified, all keys are treated as that type.
 Otherwise, each key is looked up to determine its type.`,
-		Example: `  nrq keys delete NRAK-XXXXXXXXXXXX
-  nrq keys delete NRAK-XXXXXXXXXXXX NRAK-YYYYYYYYYYYY
-  nrq keys delete NRAK-XXXXXXXXXXXX --type user --force`,
+		Example: `  nrq keys delete <key-id>
+  nrq keys delete <key-id> <other-key-id>
+  nrq keys delete <key-id> --type user --force`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDelete(deleteOpts, args)

@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs the command with the value on stdin. A destination that cannot be used
   fails before any API call. A script that read the value from
   `keys create --output plain` gets `<redacted>` in that column and moves to
-  `--to-file` or `--to-command`.
+  `--to-file` or `--to-command`. `keys get --output plain` gains a last column
+  for the value: `<redacted>`, the value with `--reveal`, or empty when the API
+  returned none.
 
 ### Changed
 

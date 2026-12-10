@@ -9,14 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **`keys get` and `keys create` never print a key's value.** They printed it
-  by default, which is how a key value can reach an agent transcript or a CI
-  log. Both now deliver the value only to a destination you name:
-  `--to-file <path>` (created with mode 0600; `--overwrite` replaces a file)
-  or `--to-command <cmd>` (the value on the command's stdin). `keys get` shows
-  whether a value is available, and `keys create --output plain` drops the
-  value column, so a script that read the value from it moves to `--to-file`
-  or `--to-command`.
+- **`keys get` and `keys create` no longer print a key's value by default.**
+  They printed it, which is how a key value can reach an agent transcript or a
+  CI log. Output now shows `<redacted>`, and the value goes to one destination
+  you name: `--reveal` prints it, `--to-file <path>` writes it to a new file
+  with mode 0600 (`--overwrite` replaces a file), and `--to-command <cmd>`
+  runs the command with the value on stdin. A destination that cannot be used
+  fails before any API call. A script that read the value from
+  `keys create --output plain` gets `<redacted>` in that column and moves to
+  `--to-file` or `--to-command`.
 
 ### Changed
 

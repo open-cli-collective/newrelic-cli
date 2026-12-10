@@ -13,6 +13,26 @@ import (
 	"github.com/open-cli-collective/newrelic-cli/internal/view"
 )
 
+// keyClient is the part of the API client that keys get and keys create
+// use.
+type keyClient interface {
+	GetAPIAccessKey(keyID, keyType string) (*api.ApiAccessKey, error)
+	FindAPIAccessKey(keyID string) (*api.ApiAccessKey, error)
+	GetAccountIDInt() (int, error)
+	GetCurrentUserID() (int, error)
+	CreateUserAPIKey(accountID, userID int, name, notes string) (*api.ApiAccessKey, error)
+	CreateIngestAPIKey(accountID int, ingestType, name, notes string) (*api.ApiAccessKey, error)
+}
+
+// newKeyClient opens the API client; tests replace it.
+var newKeyClient = func(opts *root.Options) (keyClient, error) {
+	c, err := opts.APIClient()
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 // Register adds the keys commands to the root command
 func Register(rootCmd *cobra.Command, opts *root.Options) {
 	keysCmd := &cobra.Command{
@@ -24,11 +44,12 @@ func Register(rootCmd *cobra.Command, opts *root.Options) {
 Wraps the NerdGraph apiAccess API to list, inspect, create, update,
 and delete API keys without hand-crafting GraphQL.
 
-No keys command prints a key's value. 'keys get' and 'keys create' deliver
-it only where you send it: --to-file <path> (created with mode 0600) or
---to-command <cmd> (the value on the command's stdin). A terminal cannot
-tell a person from an agent transcript or a CI log, so the destination is
-always explicit.`,
+Output shows <redacted> in place of a key's value. 'keys get' and 'keys
+create' take one destination for it: --reveal prints it, --to-file <path>
+writes it to a new file with mode 0600 (--overwrite replaces one), and
+--to-command <cmd> runs the command with the value on its stdin. A terminal
+cannot tell a person from an agent transcript or a CI log, so printing is
+never the default.`,
 	}
 
 	keysCmd.AddCommand(newListCmd(opts))
@@ -140,12 +161,14 @@ func newGetCmd(opts *root.Options) *cobra.Command {
 
 If --type is not specified, tries USER then INGEST to find the key.
 
-The key's value is never printed. --to-file or --to-command delivers it;
-New Relic returns a user key's value only to the user who owns it.`,
+The key's value shows as <redacted>; --reveal prints it, and --to-file or
+--to-command delivers it. New Relic returns a user key's value only to the
+user who owns it.`,
 		Example: `  nrq keys get <key-id>
   nrq keys get <key-id> --type user
   nrq keys get <key-id> --to-file ./key
-  nrq keys get <key-id> --to-command 'op item edit <item> --template /dev/stdin'`,
+  nrq keys get <key-id> --to-command '<command that reads the value on stdin>'
+  nrq keys get <key-id> --reveal`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runGet(getOpts, args[0])
@@ -162,7 +185,7 @@ func runGet(opts *getOptions, keyID string) error {
 	if err := opts.sink.Check(); err != nil {
 		return err
 	}
-	client, err := opts.APIClient()
+	client, err := newKeyClient(opts.Options)
 	if err != nil {
 		return err
 	}
@@ -182,17 +205,20 @@ func runGet(opts *getOptions, keyID string) error {
 		return err
 	}
 
-	if opts.sink.Named() {
+	if err := deliverable(opts.sink, key); err != nil {
+		return err
+	}
+	if opts.sink.Delivers() {
 		if err := deliver(opts.Options, opts.sink, key); err != nil {
 			return err
 		}
 	}
-	return renderGet(opts.View(), key)
+	return renderGet(opts.View(), key, opts.sink)
 }
 
-// renderGet prints a key's details. It never prints the key's value, only
-// whether the API returned one.
-func renderGet(v *view.View, key *api.ApiAccessKey) error {
+// renderGet prints a key's details, with the key's value as sink.Show gives
+// it: <redacted> unless --reveal.
+func renderGet(v *view.View, key *api.ApiAccessKey, sink secretout.Sink) error {
 	switch v.Format {
 	case "plain":
 		return v.Plain([][]string{
@@ -206,21 +232,13 @@ func renderGet(v *view.View, key *api.ApiAccessKey) error {
 			v.Print("Ingest Type: %s\n", key.IngestType)
 		}
 		if key.Key != "" {
-			v.Print("Key:         %s\n", valueNote(key))
+			v.Print("Key:         %s\n", sink.Show(key.Key))
 		}
 		if key.Notes != "" {
 			v.Print("Notes:       %s\n", key.Notes)
 		}
 		return nil
 	}
-}
-
-// valueNote says what the API returned for a key's value, without it.
-func valueNote(key *api.ApiAccessKey) string {
-	if !fullValue(key) {
-		return "(not printed; New Relic returns this key's value only to its owner)"
-	}
-	return "(not printed; --to-file or --to-command delivers it)"
 }
 
 // fullValue reports whether the API returned the key's whole value. For a
@@ -230,10 +248,20 @@ func fullValue(key *api.ApiAccessKey) bool {
 	return key.Key != "" && !strings.HasSuffix(key.Key, "...")
 }
 
-// deliver sends a key's value to the sink and says where on stderr.
-func deliver(opts *root.Options, sink secretout.Sink, key *api.ApiAccessKey) error {
-	if !fullValue(key) {
+// deliverable refuses a destination for a value the API did not return
+// whole, before anything prints or is written.
+func deliverable(sink secretout.Sink, key *api.ApiAccessKey) error {
+	if (sink.Reveal || sink.Delivers()) && !fullValue(key) {
 		return fmt.Errorf("the API did not return the value of key %s to this user; New Relic returns a user key's value only to its owner", key.ID)
+	}
+	return nil
+}
+
+// deliver sends a key's value to a file or command sink and says where on
+// stderr.
+func deliver(opts *root.Options, sink secretout.Sink, key *api.ApiAccessKey) error {
+	if err := deliverable(sink, key); err != nil {
+		return err
 	}
 	if err := sink.Write([]byte(key.Key), opts.Stdout, opts.Stderr); err != nil {
 		return err
@@ -268,9 +296,10 @@ create a key for a different user.
 
 For ingest keys, --ingest-type is required (license or browser).
 
-The new key's value is never printed. --to-file or --to-command delivers
-it; without either, read it later with 'nrq keys get <key-id> --to-file
-<path>' (a user key's value is returned only to its owner).`,
+The new key's value shows as <redacted>; --reveal prints it, and --to-file
+or --to-command delivers it. Without one, read it later with 'nrq keys get
+<key-id> --to-file <path>' (a user key's value is returned only to its
+owner).`,
 		Example: `  # Create a user key and write its value to a file only you can read
   nrq keys create --type user --name "my-key" --notes "For automation" --to-file ./my-key
 
@@ -308,7 +337,7 @@ func runCreate(opts *createOptions) error {
 	if err := opts.sink.Check(); err != nil {
 		return err
 	}
-	client, err := opts.APIClient()
+	client, err := newKeyClient(opts.Options)
 	if err != nil {
 		return err
 	}
@@ -351,22 +380,29 @@ func runCreate(opts *createOptions) error {
 	}
 
 	v := opts.View()
-	if err := renderCreate(v, key); err != nil {
+	if err := deliverable(opts.sink, key); err != nil {
+		_ = renderCreate(v, key, secretout.Sink{})
 		return err
 	}
-	if opts.sink.Named() {
-		return deliver(opts.Options, opts.sink, key)
+	if err := renderCreate(v, key, opts.sink); err != nil {
+		return err
 	}
-	v.Warning("The key's value was not printed. Read it with: nrq keys get %s --to-file <path>", key.ID)
+	switch {
+	case opts.sink.Delivers():
+		return deliver(opts.Options, opts.sink, key)
+	case !opts.sink.Reveal:
+		v.Warning("Read the key's value with: nrq keys get %s --to-file <path>", key.ID)
+	}
 	return nil
 }
 
-// renderCreate prints a new key's details, never its value.
-func renderCreate(v *view.View, key *api.ApiAccessKey) error {
+// renderCreate prints a new key's details, with the key's value as
+// sink.Show gives it: <redacted> unless --reveal.
+func renderCreate(v *view.View, key *api.ApiAccessKey, sink secretout.Sink) error {
 	switch v.Format {
 	case "plain":
 		return v.Plain([][]string{
-			{key.ID, key.Name, key.Type},
+			{key.ID, key.Name, key.Type, sink.Show(key.Key)},
 		})
 	default:
 		v.Success("API key created successfully")
@@ -375,6 +411,9 @@ func renderCreate(v *view.View, key *api.ApiAccessKey) error {
 		v.Print("Type: %s\n", key.Type)
 		if key.IngestType != "" {
 			v.Print("Ingest Type: %s\n", key.IngestType)
+		}
+		if key.Key != "" {
+			v.Print("Key:  %s\n", sink.Show(key.Key))
 		}
 		return nil
 	}

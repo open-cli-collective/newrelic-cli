@@ -24,13 +24,18 @@ type keyClient interface {
 	CreateIngestAPIKey(accountID int, ingestType, name, notes string) (*api.ApiAccessKey, error)
 }
 
-// newKeyClient opens the API client; tests replace it.
-var newKeyClient = func(opts *root.Options) (keyClient, error) {
-	c, err := opts.APIClient()
-	if err != nil {
-		return nil, err
+// clientFactory opens the client keys get and keys create use.
+type clientFactory func() (keyClient, error)
+
+// apiClient is the clientFactory that opens the real API client.
+func apiClient(opts *root.Options) clientFactory {
+	return func() (keyClient, error) {
+		c, err := opts.APIClient()
+		if err != nil {
+			return nil, err
+		}
+		return c, nil
 	}
-	return c, nil
 }
 
 // Register adds the keys commands to the root command
@@ -53,8 +58,8 @@ never the default.`,
 	}
 
 	keysCmd.AddCommand(newListCmd(opts))
-	keysCmd.AddCommand(newGetCmd(opts))
-	keysCmd.AddCommand(newCreateCmd(opts))
+	keysCmd.AddCommand(newGetCmd(opts, apiClient(opts)))
+	keysCmd.AddCommand(newCreateCmd(opts, apiClient(opts)))
 	keysCmd.AddCommand(newUpdateCmd(opts))
 	keysCmd.AddCommand(newDeleteCmd(opts))
 
@@ -147,12 +152,13 @@ func renderList(v *view.View, keys []api.ApiAccessKey) error {
 
 type getOptions struct {
 	*root.Options
-	keyType string
-	sink    secretout.Sink
+	newClient clientFactory
+	keyType   string
+	sink      secretout.Sink
 }
 
-func newGetCmd(opts *root.Options) *cobra.Command {
-	getOpts := &getOptions{Options: opts}
+func newGetCmd(opts *root.Options, newClient clientFactory) *cobra.Command {
+	getOpts := &getOptions{Options: opts, newClient: newClient}
 
 	cmd := &cobra.Command{
 		Use:   "get <key-id>",
@@ -185,7 +191,7 @@ func runGet(opts *getOptions, keyID string) error {
 	if err := opts.sink.Check(); err != nil {
 		return err
 	}
-	client, err := newKeyClient(opts.Options)
+	client, err := opts.newClient()
 	if err != nil {
 		return err
 	}
@@ -221,8 +227,12 @@ func runGet(opts *getOptions, keyID string) error {
 func renderGet(v *view.View, key *api.ApiAccessKey, sink secretout.Sink) error {
 	switch v.Format {
 	case "plain":
+		value := ""
+		if key.Key != "" {
+			value = sink.Show(key.Key)
+		}
 		return v.Plain([][]string{
-			{key.ID, key.Name, key.Type, key.IngestType, key.Notes},
+			{key.ID, key.Name, key.Type, key.IngestType, key.Notes, value},
 		})
 	default:
 		v.Print("ID:          %s\n", key.ID)
@@ -274,6 +284,7 @@ func deliver(opts *root.Options, sink secretout.Sink, key *api.ApiAccessKey) err
 
 type createOptions struct {
 	*root.Options
+	newClient  clientFactory
 	keyType    string
 	name       string
 	notes      string
@@ -283,8 +294,8 @@ type createOptions struct {
 	sink       secretout.Sink
 }
 
-func newCreateCmd(opts *root.Options) *cobra.Command {
-	createOpts := &createOptions{Options: opts}
+func newCreateCmd(opts *root.Options, newClient clientFactory) *cobra.Command {
+	createOpts := &createOptions{Options: opts, newClient: newClient}
 
 	cmd := &cobra.Command{
 		Use:   "create",
@@ -337,7 +348,7 @@ func runCreate(opts *createOptions) error {
 	if err := opts.sink.Check(); err != nil {
 		return err
 	}
-	client, err := newKeyClient(opts.Options)
+	client, err := opts.newClient()
 	if err != nil {
 		return err
 	}
@@ -382,18 +393,26 @@ func runCreate(opts *createOptions) error {
 	v := opts.View()
 	if err := deliverable(opts.sink, key); err != nil {
 		_ = renderCreate(v, key, secretout.Sink{})
-		return err
+		return createdNotDelivered(key, err)
 	}
 	if err := renderCreate(v, key, opts.sink); err != nil {
 		return err
 	}
 	switch {
 	case opts.sink.Delivers():
-		return deliver(opts.Options, opts.sink, key)
+		if err := deliver(opts.Options, opts.sink, key); err != nil {
+			return createdNotDelivered(key, err)
+		}
 	case !opts.sink.Reveal:
 		v.Warning("Read the key's value with: nrq keys get %s --to-file <path>", key.ID)
 	}
 	return nil
+}
+
+// createdNotDelivered says a key exists although its value did not reach
+// its destination, and how to read it rather than create another.
+func createdNotDelivered(key *api.ApiAccessKey, err error) error {
+	return fmt.Errorf("key %s was created but its value was not delivered (read it with nrq keys get %s --to-file <path>, or delete it with nrq keys delete %s): %w", key.ID, key.ID, key.ID, err)
 }
 
 // renderCreate prints a new key's details, with the key's value as

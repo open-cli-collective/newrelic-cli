@@ -4,6 +4,10 @@
 // and --to-command hands it to a command on stdin. A terminal check cannot
 // tell an agent transcript or a CI log from a person, so printing is never
 // the default.
+//
+// This package is to be replaced by the shared secretout package in
+// cli-common once that is published; an owner-only Windows ACL for --to-file
+// belongs there, not here.
 package secretout
 
 import (

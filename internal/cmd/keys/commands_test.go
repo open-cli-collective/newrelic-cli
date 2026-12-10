@@ -53,22 +53,23 @@ func (f *fakeKeys) CreateIngestAPIKey(int, string, string, string) (*api.ApiAcce
 	return nil, errors.New("not in this test")
 }
 
-// run executes `nrq keys <args>` against fake and returns stdout, stderr
-// and the error.
+// run executes `nrq keys <get|create> <args>` against fake and returns
+// stdout, stderr and the error. A leading "--output plain" pair sets the
+// format.
 func run(t *testing.T, fake *fakeKeys, args ...string) (string, string, error) {
 	t.Helper()
-	prev := newKeyClient
-	newKeyClient = func(*root.Options) (keyClient, error) { return fake, nil }
-	t.Cleanup(func() { newKeyClient = prev })
-
 	var out, errOut bytes.Buffer
 	opts := &root.Options{Output: "table", NoColor: true, Stdin: &bytes.Buffer{}, Stdout: &out, Stderr: &errOut}
-	rootCmd := &cobra.Command{Use: "nrq", SilenceUsage: true, SilenceErrors: true}
-	Register(rootCmd, opts)
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&errOut)
-	rootCmd.SetArgs(append([]string{"keys"}, args...))
-	err := rootCmd.Execute()
+	if len(args) > 1 && args[0] == "--output" {
+		opts.Output, args = args[1], args[2:]
+	}
+	factory := func() (keyClient, error) { return fake, nil }
+	keysCmd := &cobra.Command{Use: "keys", SilenceUsage: true, SilenceErrors: true}
+	keysCmd.AddCommand(newGetCmd(opts, factory), newCreateCmd(opts, factory))
+	keysCmd.SetOut(&out)
+	keysCmd.SetErr(&errOut)
+	keysCmd.SetArgs(args)
+	err := keysCmd.Execute()
 	return out.String(), errOut.String(), err
 }
 
@@ -77,6 +78,7 @@ func owned() *fakeKeys {
 }
 
 func TestGetShowsRedactedAndPrintsNoValue(t *testing.T) {
+	t.Parallel()
 	out, errOut, err := run(t, owned(), "get", "key-id", "--type", "user")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Key:         <redacted>")
@@ -148,4 +150,45 @@ func TestRefusedDestinationsMakeNoAPICall(t *testing.T) {
 			assert.Empty(t, fake.calls, "%s: %s made API calls", cmd[0], name)
 		}
 	}
+}
+
+func TestGetRevealInPlainOutputAddsTheValueColumn(t *testing.T) {
+	t.Parallel()
+	out, _, err := run(t, owned(), "--output", "plain", "get", "key-id", "--type", "user", "--reveal")
+	require.NoError(t, err)
+	assert.Contains(t, out, ownedValue)
+
+	out, errOut, err := run(t, owned(), "--output", "plain", "get", "key-id", "--type", "user")
+	require.NoError(t, err)
+	assert.Contains(t, out, "<redacted>")
+	assert.NotRegexp(t, keyValue, out+errOut)
+}
+
+func TestCreatePlainOutputRedactsTheValueColumn(t *testing.T) {
+	t.Parallel()
+	out, errOut, err := run(t, owned(), "--output", "plain", "create", "--type", "user", "--name", "k")
+	require.NoError(t, err)
+	assert.Contains(t, out, "<redacted>")
+	assert.NotRegexp(t, keyValue, out+errOut)
+}
+
+// When the value cannot reach its destination after the key exists, the
+// error names the key and how to read it, and no value is printed.
+func TestCreateThatCannotDeliverNamesTheKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	fake := owned()
+	out, errOut, err := run(t, fake, "create", "--type", "user", "--name", "k", "--to-command", "exit 3")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "key key-id was created but its value was not delivered")
+	assert.Contains(t, err.Error(), "status 3")
+	assert.NotRegexp(t, keyValue, out+errOut+err.Error())
+	assert.Contains(t, fake.calls, "create")
+
+	short := &fakeKeys{key: api.ApiAccessKey{ID: "short-id", Name: "k", Type: "USER", Key: "NRAK-ABC..."}}
+	out, errOut, err = run(t, short, "create", "--type", "user", "--name", "k", "--reveal")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "key short-id was created but its value was not delivered")
+	assert.NotContains(t, out+errOut, "NRAK-ABC")
 }

@@ -87,7 +87,9 @@ goes only where the caller sends it through `internal/secretout`. Register
 the flags with `secretout.AddFlags` (`--reveal`, `--to-file`, `--overwrite`,
 `--to-command`), call `Sink.Check()` before any API call so a bad destination
 fails before anything is read or created, print the value with
-`Sink.Show(value)`, and deliver it with `Sink.Write`.
+`Sink.Show(value)`, and deliver it with `Sink.Write`. `internal/secretout` is
+to be replaced by the shared package in cli-common once that is published, so
+extend that one rather than this copy.
 
 Shared credential, state, and scriptability policy:
 

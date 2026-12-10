@@ -36,6 +36,7 @@ newrelic-cli/
 │   ├── cmd/      # Cobra commands by resource
 │   ├── config/   # non-secret config
 │   ├── keychain/ # cli-common credstore adapter and legacy migration
+│   ├── secretout/ # where a command sends a secret value it returns
 │   ├── version/  # build-time version injection
 │   └── view/     # text/table rendering helpers
 ├── Makefile
@@ -79,6 +80,16 @@ Non-secret `account_id` and `region` live in
 Credential ingress is through `nrq init` or `nrq set-credential`, using stdin,
 `--from-env` style inputs, or interactive no-echo prompts. `nrq me` is the
 scripted verification command for key/account access.
+
+A command that returns a secret value (an API key from `keys get` or `keys
+create`) never prints it by default: output shows `<redacted>`, and the value
+goes only where the caller sends it through `internal/secretout`. Register
+the flags with `secretout.AddFlags` (`--reveal`, `--to-file`, `--overwrite`,
+`--to-command`), call `Sink.Check()` before any API call so a bad destination
+fails before anything is read or created, print the value with
+`Sink.Show(value)`, and deliver it with `Sink.Write`. `internal/secretout` is
+to be replaced by the shared package in cli-common once that is published, so
+extend that one rather than this copy.
 
 Shared credential, state, and scriptability policy:
 

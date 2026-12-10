@@ -30,15 +30,25 @@ jobs:
         with:
           go-version-file: go.mod
 
+  # The --to-command path runs cmd.exe on Windows; its tests only run there.
+  test-windows-secrets:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/secretout/... ./internal/cmd/keys/...
+
   build:                                   # required aggregate — stable bare name
-    needs: [build-platform]
+    needs: [build-platform, test-windows-secrets]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       # Fail only on a real failure/cancellation; a skipped leg must NOT fail
       # the gate (which `== 'success'` would do).
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: echo "::error::a build-platform leg failed or was cancelled" && exit 1
+        run: echo "::error::a build-platform leg or the Windows secret-delivery tests failed or were cancelled" && exit 1
 
   test:
     runs-on: ubuntu-latest

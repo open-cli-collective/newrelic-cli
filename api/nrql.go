@@ -1,16 +1,33 @@
 package api
 
-// QueryNRQL executes an NRQL query
+import "time"
+
+// maxNRQLSeconds is the longest NerdGraph lets one NRQL query run.
+const maxNRQLSeconds = 70
+
+// QueryNRQL executes an NRQL query with NerdGraph's default time limit.
 func (c *Client) QueryNRQL(nrql string) (*NRQLResult, error) {
+	return c.queryNRQL(nrql, nil)
+}
+
+// QueryLongNRQL executes an NRQL query with the longest time limit NerdGraph allows.
+func (c *Client) QueryLongNRQL(nrql string) (*NRQLResult, error) {
+	long, http := *c, *c.HTTPClient
+	http.Timeout = max(http.Timeout, (maxNRQLSeconds+10)*time.Second)
+	long.HTTPClient = &http
+	return long.queryNRQL(nrql, maxNRQLSeconds)
+}
+
+func (c *Client) queryNRQL(nrql string, timeout any) (*NRQLResult, error) {
 	if err := c.RequireAccountID(); err != nil {
 		return nil, err
 	}
 
 	query := `
-	query($accountId: Int!, $nrql: Nrql!) {
+	query($accountId: Int!, $nrql: Nrql!, $timeout: Seconds) {
 		actor {
 			account(id: $accountId) {
-				nrql(query: $nrql) {
+				nrql(query: $nrql, timeout: $timeout) {
 					results
 				}
 			}
@@ -24,6 +41,7 @@ func (c *Client) QueryNRQL(nrql string) (*NRQLResult, error) {
 	variables := map[string]interface{}{
 		"accountId": accountID,
 		"nrql":      nrql,
+		"timeout":   timeout,
 	}
 
 	result, err := c.NerdGraphQuery(query, variables)

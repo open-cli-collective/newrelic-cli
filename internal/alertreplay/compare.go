@@ -1,0 +1,297 @@
+package alertreplay
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// maxQueries bounds how much history one version of one condition may read. A short window over a
+// long period needs many queries, so Compare shortens the period instead.
+const maxQueries = 60
+
+// Version is one side of a comparison. Condition is nil when that side does not have it.
+type Version struct {
+	Condition *Condition
+	Series    Series
+	Result    Result
+}
+
+// Change is one condition that differs between two policy files, replayed on both sides.
+type Change struct {
+	Name          string
+	Before, After Version
+	Since, Until  time.Time
+	FirstData     time.Time // start of the earliest window with data on either side; zero when there is none
+	Skipped       string    // why it was not replayed
+	OnlyBefore    []Incident
+	OnlyAfter     []Incident
+	Both          int
+}
+
+// Compare replays every condition that differs between two sets over [since, until).
+func Compare(q Querier, before, after []Condition, since, until time.Time) ([]Change, error) {
+	var changes []Change
+	for _, p := range pair(before, after) {
+		if p[0] != nil && p[1] != nil && sameBehavior(*p[0], *p[1]) {
+			continue
+		}
+		c := Change{Before: Version{Condition: p[0]}, After: Version{Condition: p[1]}, Since: since, Until: until}
+		for _, v := range []*Version{&c.Before, &c.After} {
+			if v.Condition == nil {
+				continue
+			}
+			c.Name = v.Condition.Name
+			if why := v.Condition.Unsupported(); why != "" {
+				c.Skipped = why
+			}
+			longest := time.Duration(maxQueries*(maxBuckets-v.Condition.Signal.Window/v.Condition.step())*v.Condition.step()) * time.Second
+			if s := until.Add(-longest); s.After(c.Since) {
+				c.Since = s
+			}
+		}
+		if c.Skipped == "" {
+			for _, v := range []*Version{&c.Before, &c.After} {
+				if err := v.run(q, c.Since, until); err != nil {
+					return nil, fmt.Errorf("%s: %w", c.Name, err)
+				}
+				for _, ws := range v.Series {
+					if t := time.Unix(ws[0].Start, 0).UTC(); c.FirstData.IsZero() || t.Before(c.FirstData) {
+						c.FirstData = t
+					}
+				}
+			}
+			c.match()
+		}
+		changes = append(changes, c)
+	}
+	return changes, nil
+}
+
+func (v *Version) run(q Querier, since, until time.Time) error {
+	if v.Condition == nil || !v.Condition.enabled() {
+		return nil
+	}
+	var err error
+	if v.Series, err = Fetch(q, *v.Condition, since, until); err != nil {
+		return err
+	}
+	v.Result = Replay(*v.Condition, v.Series, until.Unix())
+	return nil
+}
+
+// pair lines up the two versions of each condition, by id and then by name, in the new order.
+func pair(before, after []Condition) [][2]*Condition {
+	used := make([]bool, len(before))
+	find := func(match func(Condition) bool) *Condition {
+		for i := range before {
+			if !used[i] && match(before[i]) {
+				used[i] = true
+				return &before[i]
+			}
+		}
+		return nil
+	}
+	out := make([][2]*Condition, len(after))
+	for i := range after {
+		out[i][1] = &after[i]
+		if len(after[i].ID) > 0 {
+			out[i][0] = find(func(c Condition) bool { return bytes.Equal(c.ID, after[i].ID) })
+		}
+	}
+	for i := range out {
+		if out[i][0] == nil {
+			out[i][0] = find(func(c Condition) bool { return c.Name == after[i].Name })
+		}
+	}
+	for i := range before {
+		if !used[i] {
+			out = append(out, [2]*Condition{&before[i], nil})
+		}
+	}
+	return out
+}
+
+func sameBehavior(a, b Condition) bool {
+	return len(Differences(a, b)) == 0
+}
+
+// Differences describes, in words, every setting that changes what a condition does.
+func Differences(a, b Condition) []string {
+	var out []string
+	add := func(label, from, to string) {
+		if from != to {
+			out = append(out, fmt.Sprintf("%s: %s → %s", label, from, to))
+		}
+	}
+	onOff := map[bool]string{true: "on", false: "off"}
+	add("Condition", onOff[a.enabled()], onOff[b.enabled()])
+	if strings.Join(strings.Fields(a.NRQL.Query), " ") != strings.Join(strings.Fields(b.NRQL.Query), " ") {
+		out = append(out, "Query changed")
+	}
+	add("Type", a.Type, b.Type)
+	add("Limit", limits(a), limits(b))
+	add("Window", windowText(a.Signal), windowText(b.Signal))
+	add("Judged", judgedText(a.Signal), judgedText(b.Signal))
+	add("Empty windows", fillText(a.Signal), fillText(b.Signal))
+	add("When data stops", lossText(a.Expiration), lossText(b.Expiration))
+	add("Closes by itself after", Span(a.TimeLimit), Span(b.TimeLimit))
+	return out
+}
+
+var symbols = map[string]string{"ABOVE": "above", "ABOVE_OR_EQUALS": "at least", "BELOW": "below", "BELOW_OR_EQUALS": "at most", "EQUALS": "equal to", "NOT_EQUALS": "other than"}
+
+func limits(c Condition) string {
+	terms := slices.Clone(c.Terms)
+	sort.SliceStable(terms, func(a, b int) bool { return terms[a].Priority < terms[b].Priority })
+	parts := make([]string, len(terms))
+	for i, t := range terms {
+		parts[i] = strings.ToLower(t.Priority) + " " + t.text(c)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (t Term) text(c Condition) string {
+	s := symbols[t.Operator] + " " + Num(t.Threshold)
+	if strings.EqualFold(t.Occurrences, "ALL") && t.Duration > c.step() {
+		s += " for " + Span(t.Duration)
+	}
+	return s
+}
+
+func windowText(s Signal) string {
+	if s.SlideBy > 0 {
+		return Span(s.Window) + ", every " + Span(s.SlideBy)
+	}
+	return Span(s.Window)
+}
+
+func judgedText(s Signal) string {
+	switch strings.ToUpper(s.Method) {
+	case "CADENCE":
+		return "by the clock, " + Span(s.Delay) + " after the window"
+	case "EVENT_TIMER":
+		return Span(s.Timer) + " after the last event"
+	}
+	return "when a later event arrives, " + Span(s.Delay) + " or more after the window"
+}
+
+func fillText(s Signal) string {
+	switch strings.ToUpper(s.Fill) {
+	case "STATIC":
+		if s.FillValue == nil {
+			return "count as 0"
+		}
+		return "count as " + Num(*s.FillValue)
+	case "LAST_VALUE":
+		return "repeat the last value"
+	}
+	return "ignored"
+}
+
+func lossText(e Expiration) string {
+	var does []string
+	if e.Open {
+		does = append(does, "opens")
+	}
+	if e.Close {
+		does = append(does, "closes")
+	}
+	if len(does) == 0 || e.Duration == 0 {
+		return "nothing"
+	}
+	return strings.Join(does, " and ") + " after " + Span(e.Duration)
+}
+
+// Num formats a value for reading.
+func Num(v float64) string {
+	if v == float64(int64(v)) {
+		return strconv.FormatInt(int64(v), 10)
+	}
+	return strconv.FormatFloat(v, 'g', 4, 64)
+}
+
+// Span formats a number of seconds for reading.
+func Span(s int64) string {
+	for _, u := range []struct {
+		n    int64
+		unit string
+	}{{86400, "day"}, {3600, "hour"}, {60, "minute"}} {
+		if s >= u.n && s%u.n == 0 {
+			if s == u.n {
+				return "1 " + u.unit
+			}
+			return fmt.Sprintf("%d %ss", s/u.n, u.unit)
+		}
+	}
+	return fmt.Sprintf("%d seconds", s)
+}
+
+// match sorts the incidents into those only one version opens and those both do. Two incidents are
+// the same when they are for one signal and priority and their breaches or open times overlap.
+func (c *Change) match() {
+	end := c.Until.Unix()
+	span := func(i Incident) (int64, int64) {
+		if i.Closed == 0 {
+			return i.Start, end
+		}
+		return i.Start, max(i.Closed, i.Opened)
+	}
+	overlaps := func(i Incident, others []Incident) bool {
+		from, to := span(i)
+		return slices.ContainsFunc(others, func(o Incident) bool {
+			a, b := span(o)
+			return o.Signal == i.Signal && o.Priority == i.Priority && a <= to && from <= b
+		})
+	}
+	for _, i := range c.Before.Result.Incidents {
+		if !overlaps(i, c.After.Result.Incidents) {
+			c.OnlyBefore = append(c.OnlyBefore, i)
+		}
+	}
+	for _, i := range c.After.Result.Incidents {
+		if overlaps(i, c.Before.Result.Incidents) {
+			c.Both++
+		} else {
+			c.OnlyAfter = append(c.OnlyAfter, i)
+		}
+	}
+}
+
+// Headline says in one sentence what the change does.
+func (c Change) Headline() string {
+	b, a := len(c.Before.Result.Incidents), len(c.After.Result.Incidents)
+	switch {
+	case c.Skipped != "":
+		return "Not replayed: " + c.Skipped
+	case c.Before.Condition == nil:
+		return "New condition: it would have opened " + times(a)
+	case c.After.Condition == nil:
+		return "Removed condition: it would have opened " + times(b)
+	case len(c.OnlyAfter) == 0 && len(c.OnlyBefore) == 0 && a == 0 && b == 0:
+		return "Neither version would have opened"
+	case len(c.OnlyAfter) == 0 && len(c.OnlyBefore) == 0:
+		return "Both versions open for the same problems"
+	case len(c.OnlyBefore) == 0:
+		return "Opens " + times(len(c.OnlyAfter)) + " where today's version stays silent"
+	case len(c.OnlyAfter) == 0:
+		return "Stays silent " + times(len(c.OnlyBefore)) + " where today's version opens"
+	}
+	return fmt.Sprintf("Opens %s that today's version misses, and no longer opens %s", times(len(c.OnlyAfter)), times(len(c.OnlyBefore)))
+}
+
+func times(n int) string {
+	switch n {
+	case 0:
+		return "no times"
+	case 1:
+		return "once"
+	case 2:
+		return "twice"
+	}
+	return fmt.Sprintf("%d times", n)
+}

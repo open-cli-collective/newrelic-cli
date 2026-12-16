@@ -1,0 +1,23 @@
+{
+  "name": "Checkout",
+  "conditions": [
+    {
+      "id": "1",
+      "name": "Payment declines (per store)",
+      "type": "STATIC",
+      "enabled": true,
+      "nrql": { "query": "SELECT count(*) FROM Log WHERE message LIKE '%declined, FROM bank%' FACET store" },
+      "signal": { "aggregationMethod": "EVENT_FLOW", "aggregationWindow": 3600, "aggregationDelay": 120, "fillOption": "NONE" },
+      "terms": [{ "threshold": 2, "thresholdDuration": 3600, "thresholdOccurrences": "AT_LEAST_ONCE", "operator": "ABOVE", "priority": "CRITICAL" }],
+      "expiration": { "closeViolationsOnExpiration": false }
+    },
+    {
+      "name": "Slow checkout",
+      "type": "STATIC",
+      "description": "old words",
+      "nrql": { "query": "SELECT average(duration) FROM Transaction" },
+      "signal": { "aggregationMethod": "EVENT_FLOW", "aggregationWindow": 60, "aggregationDelay": 120 },
+      "terms": [{ "threshold": 2, "thresholdDuration": 300, "thresholdOccurrences": "ALL", "operator": "ABOVE", "priority": "CRITICAL" }]
+    }
+  ]
+}

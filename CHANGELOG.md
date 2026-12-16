@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`alerts compare` replays two versions of a NRQL alert condition over past
+  data** and shows when each would have opened. `--svg` draws the result.
+
 ### Security
 
 - **`keys get` and `keys create` no longer print a key's value by default.**

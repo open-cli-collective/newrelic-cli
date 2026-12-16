@@ -402,6 +402,28 @@ nrq alerts policies get <policy-id>
 nrq alerts policies get 12345
 ```
 
+#### alerts compare
+
+Replay two versions of NRQL alert conditions over past data to see when each
+would have opened. Nothing in New Relic changes. Requires a configured account
+ID.
+
+```bash
+nrq alerts compare old.json new.json
+nrq alerts compare old.json new.json --since "7 days ago" --svg card.svg
+```
+
+Each file holds a policy with a `conditions` array, or one condition, using
+NerdGraph's field names. `--svg` also draws the result: each signal's values
+against the limit, and when each version opens. `nrq alerts compare --help`
+lists what a replay cannot cover.
+
+**Table Output:**
+```
+CONDITION                    OLD OPENS  NEW OPENS  ONLY OLD  ONLY NEW  SINCE (UTC)          RESULT
+Payment declines (per store) 0          1          0         1         2026-03-02 00:00:00  Opens once where today's version stays silent
+```
+
 ---
 
 ### dashboards

@@ -23,5 +23,6 @@ func Register(rootCmd *cobra.Command, opts *root.Options) {
 	policiesCmd.AddCommand(newGetPolicyCmd(opts))
 
 	alertsCmd.AddCommand(policiesCmd)
+	alertsCmd.AddCommand(newCompareCmd(opts))
 	rootCmd.AddCommand(alertsCmd)
 }

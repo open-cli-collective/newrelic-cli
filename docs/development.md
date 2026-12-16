@@ -32,6 +32,7 @@ newrelic-cli/
 ├── cmd/nrq/main.go
 ├── api/          # public New Relic API client package
 ├── internal/
+│   ├── alertreplay/ # replays NRQL alert conditions over past data
 │   ├── ascode/   # stderr note before writes to resources managed as code
 │   ├── cmd/      # Cobra commands by resource
 │   ├── config/   # non-secret config
@@ -114,6 +115,31 @@ Local convenience copy, if present: `../cli-common/docs/scriptability.md`
 - `NEWRELIC_CLI_KEYRING_PASSPHRASE` - file-backend passphrase for headless use.
 - `NEWRELIC_CLI_NO_AS_CODE_NOTICE` - `1`/`true` hides the stderr note printed
   before writes to resources commonly managed as code (`internal/ascode`).
+
+## Alert Replay
+
+`nrq alerts compare` runs `internal/alertreplay`: `Fetch` reads each aggregation
+window (value, event count, first and last event time) with one NRQL query per
+366 windows, `Replay` applies the condition to those windows without any API
+call, `Compare` pairs incidents across the two versions, and `Card` draws them
+as SVG, so drawing needs no browser.
+
+New Relic's documentation leaves some evaluation rules open. These were read
+from the open and close times in an account's `NrAiIncident` events, which is
+also how to check a change to `Replay`:
+
+- Windows start at multiples of the window length since the Unix epoch, or of the
+  slide for sliding windows.
+- Event flow needs a later event from the same facet. An event from another
+  facet does not close the window.
+- `violationTimeLimitSeconds` counts from the end of the window that completed
+  the threshold, not from when the incident was recorded. A signal that is still
+  breaching opens again in the next window.
+- A lost signal that closes an incident does so `expirationDuration` after the
+  last event.
+
+Not confirmed that way: how many sliding windows make up a "for at least"
+duration. `Replay` counts one per slide.
 
 ## Managed-As-Code Note
 

@@ -1,0 +1,110 @@
+package alerts
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/open-cli-collective/newrelic-cli/api"
+	"github.com/open-cli-collective/newrelic-cli/internal/alertreplay"
+	"github.com/open-cli-collective/newrelic-cli/internal/cmd/root"
+)
+
+type compareOptions struct {
+	*root.Options
+	since, until, svg string
+}
+
+func newCompareCmd(opts *root.Options) *cobra.Command {
+	o := &compareOptions{Options: opts}
+	cmd := &cobra.Command{
+		Use:   "compare <old.json> <new.json>",
+		Short: "Replay two versions of NRQL alert conditions over past data",
+		Long: `Replay two versions of a policy's NRQL alert conditions over past data and show
+when each would have opened. Nothing in New Relic changes.
+
+Each file holds a policy with a "conditions" array, or one condition, using
+NerdGraph's field names (nrql.query, signal, terms, expiration). Conditions are
+matched by id, then by name, and only those whose behavior differs are replayed.
+Use an empty file (or /dev/null) for a side that does not exist.
+
+The replay reads each aggregation window's value and works out when New Relic
+would have judged it. Opening times leave out the delay before events reach New
+Relic, which can be minutes for metrics polled from a cloud provider. It does not
+cover BASELINE conditions, queries with subqueries, muting, or an event timer
+that runs out before its window ends. For sliding windows with a "for at least"
+threshold, it counts one window per slide, which New Relic does not document. A
+condition with a short window reads less history than --since asks for; the
+period used is shown.`,
+		Example: `  nrq alerts compare old.json new.json
+  nrq alerts compare old.json new.json --since "7 days ago" --svg card.svg
+  git show main:policy.json > old.json && nrq alerts compare old.json policy.json`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error { return runCompare(o, args[0], args[1]) },
+	}
+	cmd.Flags().StringVar(&o.since, "since", "30 days ago", "Start of the period to replay")
+	cmd.Flags().StringVar(&o.until, "until", "now", "End of the period to replay")
+	cmd.Flags().StringVar(&o.svg, "svg", "", "Also draw the result as an SVG image in this file")
+	return cmd
+}
+
+func runCompare(o *compareOptions, oldPath, newPath string) error {
+	before, err := alertreplay.Load(oldPath)
+	if err != nil {
+		return err
+	}
+	after, err := alertreplay.Load(newPath)
+	if err != nil {
+		return err
+	}
+	since, err := api.ParseFlexibleTime(o.since)
+	if err != nil {
+		return fmt.Errorf("invalid --since value: %w", err)
+	}
+	until, err := api.ParseFlexibleTime(o.until)
+	if err != nil {
+		return fmt.Errorf("invalid --until value: %w", err)
+	}
+	if !since.Before(until) {
+		return fmt.Errorf("--since must be before --until")
+	}
+	client, err := o.APIClient()
+	if err != nil {
+		return err
+	}
+	changes, err := alertreplay.Compare(client, before, after, since.UTC(), until.UTC())
+	if err != nil {
+		return err
+	}
+	return o.show(changes)
+}
+
+func (o *compareOptions) show(changes []alertreplay.Change) error {
+	v := o.View()
+	if len(changes) == 0 {
+		v.Success("No condition changed what it does")
+		return nil
+	}
+	rows := make([][]string, len(changes))
+	for i, c := range changes {
+		count := func(n int) string {
+			if c.Skipped != "" {
+				return "-"
+			}
+			return fmt.Sprint(n)
+		}
+		rows[i] = []string{
+			c.Name, count(len(c.Before.Result.Incidents)), count(len(c.After.Result.Incidents)),
+			count(len(c.OnlyBefore)), count(len(c.OnlyAfter)), c.Since.Format(time.DateTime), c.Headline(),
+		}
+	}
+	if err := v.Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE (UTC)", "RESULT"}, rows); err != nil {
+		return err
+	}
+	if o.svg == "" {
+		return nil
+	}
+	return os.WriteFile(o.svg, []byte(alertreplay.Card(changes)), 0o600)
+}

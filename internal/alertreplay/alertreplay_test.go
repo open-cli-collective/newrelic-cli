@@ -1,0 +1,301 @@
+package alertreplay
+
+import (
+	"encoding/xml"
+	"errors"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/open-cli-collective/newrelic-cli/api"
+)
+
+func static(method string, window, duration int64, occurrences string) Condition {
+	c := Condition{Signal: Signal{Method: method, Window: window, Delay: 120, Timer: 60}}
+	c.Terms = []Term{{Threshold: 2, Duration: duration, Occurrences: occurrences, Operator: "ABOVE", Priority: "CRITICAL"}}
+	c.setDefaults()
+	return c
+}
+
+// at builds one window per value, starting at 0; NaN-like gaps are written as -1.
+func at(window int64, values ...float64) []Window {
+	var ws []Window
+	for i, v := range values {
+		if v >= 0 {
+			s := int64(i) * window
+			ws = append(ws, Window{Start: s, End: s + window, Value: v, First: s + 1, Last: s + window - 1})
+		}
+	}
+	return ws
+}
+
+func replay(c Condition, ws []Window, until int64) Result {
+	return Replay(c, Series{"a": ws}, until)
+}
+
+func TestEventFlowWaitsForALaterEventOfTheSameSignal(t *testing.T) {
+	c := static("EVENT_FLOW", 3600, 3600, "ALL")
+	burst := Window{Start: 0, End: 3600, Value: 5, First: 60, Last: 70}
+
+	r := Replay(c, Series{"a": {burst}, "b": at(3600, 0, 0, 0)}, 20000)
+	assert.Empty(t, r.Incidents)
+	require.Len(t, r.Missed, 1)
+	assert.Equal(t, Missed{"a", "CRITICAL", 5, 0, 3600}, r.Missed[0])
+
+	later := Window{Start: 7200, End: 10800, Value: 1, First: 8000, Last: 8000}
+	r = replay(c, []Window{burst, later}, 20000)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(8000), r.Incidents[0].Opened)
+}
+
+func TestCadenceJudgesByTheClock(t *testing.T) {
+	r := replay(static("CADENCE", 3600, 3600, "ALL"), []Window{{Start: 0, End: 3600, Value: 5, First: 60, Last: 70}}, 20000)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(3720), r.Incidents[0].Opened)
+}
+
+func TestEventTimerJudgesAfterTheLastEvent(t *testing.T) {
+	r := replay(static("EVENT_TIMER", 60, 60, "AT_LEAST_ONCE"), []Window{{Start: 0, End: 60, Value: 5, First: 10, Last: 50}}, 20000)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(110), r.Incidents[0].Opened)
+}
+
+func TestAllNeedsConsecutiveWindows(t *testing.T) {
+	c := static("CADENCE", 60, 180, "ALL")
+	assert.Empty(t, replay(c, at(60, 5, 5, 0, 5, 5), 1000).Incidents)
+	assert.Empty(t, replay(c, at(60, 5, 5, -1, 5, 5), 1000).Incidents, "an empty window starts the count again")
+
+	r := replay(c, at(60, 5, 5, 5, 0, 0, 0), 1000)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(180), r.Incidents[0].Reached)
+	assert.Equal(t, int64(300), r.Incidents[0].Closed, "closing is backdated to the first good window, but never before the opening")
+}
+
+func TestAtLeastOnceNeedsOneWindow(t *testing.T) {
+	c := static("CADENCE", 60, 180, "AT_LEAST_ONCE")
+	assert.Len(t, replay(c, at(60, 0, 5, 0, 0, 0, 5), 1000).Incidents, 2)
+	assert.Len(t, replay(c, at(60, 0, 5, 0, 5, 0, 0, 0), 1000).Incidents, 1, "recovery needs the whole duration")
+}
+
+func TestGapFilling(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	c.Terms[0].Operator, c.Terms[0].Threshold = "BELOW", 1
+	ws := at(60, 5, -1, 5)
+	assert.Empty(t, replay(c, ws, 1000).Incidents)
+	c.Signal.Fill = "STATIC"
+	r := replay(c, ws, 1000)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(60), r.Incidents[0].Start)
+	c.Signal.Fill = "LAST_VALUE"
+	assert.Empty(t, replay(c, ws, 1000).Incidents)
+	assert.Empty(t, replay(c, at(60, 5, -1, -1), 1000).Incidents, "a gap with nothing after it is not filled")
+}
+
+func TestTimeLimitReopensWhatIsStillWrong(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	c.TimeLimit = 300
+	r := replay(c, at(60, 5, 5, 5, 5, 5, 5, 5, 5), 480+120)
+	require.Len(t, r.Incidents, 2)
+	assert.Equal(t, int64(360), r.Incidents[0].Closed)
+	assert.Equal(t, int64(360), r.Incidents[1].Start)
+	assert.Zero(t, r.Incidents[1].Closed)
+}
+
+func TestLostSignal(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	c.Expiration = Expiration{Duration: 600, Close: true}
+	ws := []Window{{Start: 0, End: 60, Value: 5, First: 1, Last: 59}, {Start: 1200, End: 1260, Value: 5, First: 1201, Last: 1259}}
+	r := replay(c, ws, 5000)
+	require.Len(t, r.Incidents, 2)
+	assert.Equal(t, int64(659), r.Incidents[0].Closed)
+	assert.Equal(t, int64(1859), r.Incidents[1].Closed)
+
+	c.Expiration = Expiration{Duration: 600, Open: true}
+	r = replay(c, at(60, 0), 5000)
+	require.Len(t, r.Incidents, 1)
+	assert.True(t, r.Incidents[0].Lost)
+	assert.Equal(t, int64(659), r.Incidents[0].Opened)
+}
+
+func TestDisabledConditionNeverOpens(t *testing.T) {
+	c, off := static("CADENCE", 60, 60, "ALL"), false
+	c.Enabled = &off
+	assert.Empty(t, replay(c, at(60, 5), 1000).Incidents)
+}
+
+func TestWindowQuery(t *testing.T) {
+	tail := " SINCE 0 UNTIL 60 TIMESERIES 60 seconds"
+	extra := " AS nrq_value, count(*) AS nrq_events, earliest(timestamp) AS nrq_first, latest(timestamp) AS nrq_last "
+	for query, want := range map[string]string{
+		"SELECT count(*) FROM Log":                                       "SELECT count(*)" + extra + "FROM Log" + tail,
+		"SELECT max(a) AS 'x' FROM Log WHERE m LIKE '%, FROM %' FACET b": "SELECT max(a)" + extra + "FROM Log WHERE m LIKE '%, FROM %' FACET b LIMIT MAX" + tail,
+		"FROM Log SELECT latest(a) as 'x y' FACET b WHERE c = 1":         "FROM Log SELECT latest(a)" + extra + "FACET b WHERE c = 1 LIMIT MAX" + tail,
+		"SELECT filter(count(*), WHERE a = 1) FROM Log":                  "SELECT filter(count(*), WHERE a = 1)" + extra + "FROM Log" + tail,
+	} {
+		c := static("CADENCE", 60, 60, "ALL")
+		c.NRQL.Query = query
+		got, err := windowQuery(c, time.Unix(0, 0), time.Unix(60, 0))
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+	for _, query := range []string{
+		"", "SHOW EVENT TYPES", "SELECT count(*) FROM (SELECT count(*) FROM Log FACET a)",
+		"SELECT count(*), max(a) FROM Log", "SELECT count(*) FROM Log SINCE 1 day ago",
+	} {
+		c := static("CADENCE", 60, 60, "ALL")
+		c.NRQL.Query = query
+		assert.NotEmpty(t, c.Unsupported(), query)
+	}
+	c := static("CADENCE", 60, 60, "ALL")
+	c.Type = "BASELINE"
+	assert.Contains(t, c.Unsupported(), "BASELINE")
+}
+
+// fakeNRDB answers a window query from events, the way NRDB buckets them.
+type fakeNRDB struct {
+	mu      sync.Mutex
+	events  map[string][]int64
+	maxSpan int64
+	queries int
+}
+
+var bounds = regexp.MustCompile(`SINCE (\d+) UNTIL (\d+) TIMESERIES (\d+) seconds(?: SLIDE BY (\d+))?`)
+
+func (f *fakeNRDB) QueryLongNRQL(q string) (*api.NRQLResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queries++
+	m := bounds.FindStringSubmatch(q)
+	n := make([]int64, 4)
+	for i := range n {
+		n[i], _ = strconv.ParseInt(m[i+1], 10, 64)
+	}
+	since, until, window, step := n[0], n[1], n[2], n[3]
+	if step == 0 {
+		step = window
+	}
+	if f.maxSpan > 0 && until-since > f.maxSpan {
+		return nil, errors.New("query timed out")
+	}
+	out := &api.NRQLResult{}
+	for facet, events := range f.events {
+		for s := since; s+window <= until; s += step {
+			var first, last, count float64
+			for _, e := range events {
+				if e >= s && e < s+window {
+					if count == 0 {
+						first = float64(e * 1000)
+					}
+					last = float64(e * 1000)
+					count++
+				}
+			}
+			out.Results = append(out.Results, map[string]any{"beginTimeSeconds": float64(s), "endTimeSeconds": float64(s + window),
+				"facet": facet, colValue: count, colEvents: count, colFirst: first, colLast: last})
+		}
+	}
+	return out, nil
+}
+
+func TestFetchReadsEveryWindowOnceAndSplitsSlowQueries(t *testing.T) {
+	c := static("CADENCE", 600, 600, "ALL")
+	c.Signal.SlideBy = 300
+	c.NRQL.Query = "SELECT count(*) FROM Log FACET store"
+	var events []int64
+	for e := int64(0); e < 800*300; e += 300 {
+		events = append(events, e+1)
+	}
+	db := &fakeNRDB{events: map[string][]int64{"a": events}}
+	want, err := Fetch(db, c, time.Unix(0, 0), time.Unix(700*300, 0))
+	require.NoError(t, err)
+	require.Len(t, want["a"], 700)
+	for i, w := range want["a"] {
+		require.Equal(t, int64(i)*300, w.Start)
+	}
+	assert.Equal(t, 2, db.queries)
+
+	db.maxSpan = 60000
+	got, err := Fetch(db, c, time.Unix(0, 0), time.Unix(700*300, 0))
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	db.maxSpan = 1
+	_, err = Fetch(db, c, time.Unix(0, 0), time.Unix(700*300, 0))
+	assert.ErrorContains(t, err, "timed out")
+}
+
+func TestNumber(t *testing.T) {
+	v, null := number(map[string]any{"95": 1.5})
+	assert.False(t, null)
+	assert.InDelta(t, 1.5, v, 0)
+	_, null = number(nil)
+	assert.True(t, null)
+}
+
+func TestCompareABurstThatOnlyTheNewVersionJudges(t *testing.T) {
+	before, err := Load("testdata/old.json")
+	require.NoError(t, err)
+	after, err := Load("testdata/new.json")
+	require.NoError(t, err)
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	burst := day.Add(7*time.Hour + time.Minute).Unix()
+	db := &fakeNRDB{events: map[string][]int64{"North <1>": {burst, burst + 1, burst + 2, burst + 3, burst + 4}}}
+
+	changes, err := Compare(db, before, after, day, day.Add(24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, changes, 1, "a condition whose description alone changed is not replayed")
+	c := changes[0]
+	assert.Equal(t, "Opens once where today's version stays silent", c.Headline())
+	require.Len(t, c.OnlyAfter, 1)
+	assert.Equal(t, day.Add(7*time.Hour+7*time.Minute).Unix(), c.OnlyAfter[0].Opened)
+	assert.Len(t, c.Before.Result.Missed, 1)
+	assert.Equal(t, []string{
+		"Window: 1 hour → 1 hour, every 5 minutes",
+		"Judged: when a later event arrives, 2 minutes or more after the window → by the clock, 2 minutes after the window",
+		"When data stops: nothing → closes after 1 hour",
+	}, Differences(*c.Before.Condition, *c.After.Condition))
+
+	svg := Card(changes)
+	dec := xml.NewDecoder(strings.NewReader(svg))
+	for {
+		_, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+	}
+	assert.Contains(t, svg, "North &lt;1&gt;")
+	assert.Contains(t, svg, "opened Mar 2 07:07")
+	assert.Contains(t, svg, "never judged")
+}
+
+func TestCompareAddedRemovedAndSkipped(t *testing.T) {
+	a := static("CADENCE", 60, 60, "ALL")
+	a.Name, a.NRQL.Query = "A", "SELECT count(*) FROM Log"
+	b := a
+	b.Name, b.Type = "B", "BASELINE"
+	db := &fakeNRDB{}
+	changes, err := Compare(db, []Condition{a}, []Condition{b}, time.Unix(0, 0), time.Unix(90*86400, 0))
+	require.NoError(t, err)
+	require.Len(t, changes, 2)
+	assert.Contains(t, changes[0].Headline(), "Not replayed: BASELINE")
+	assert.Equal(t, "Removed condition: it would have opened no times", changes[1].Headline())
+	assert.LessOrEqual(t, db.queries, maxQueries, "a short window shortens the period")
+	assert.True(t, changes[1].Since.After(time.Unix(0, 0)))
+	assert.NotEmpty(t, Card(changes))
+}
+
+func TestLoad(t *testing.T) {
+	none, err := Load("/dev/null")
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	_, err = Load("alertreplay_test.go")
+	assert.Error(t, err)
+}

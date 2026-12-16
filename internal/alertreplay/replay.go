@@ -214,7 +214,7 @@ func replayLoss(c Condition, name string, ws []Window, until int64, r *Result) {
 	for i, w := range ws {
 		next := until
 		if i+1 < len(ws) {
-			next = ws[i+1].First
+			next = min(ws[i+1].First, until) // a sliding condition's last windows reach past the end
 		}
 		if lost := w.Last + c.Expiration.Duration; lost < next {
 			inc := Incident{Signal: name, Priority: "CRITICAL", Start: w.Last, Reached: lost, Opened: lost, Lost: true}

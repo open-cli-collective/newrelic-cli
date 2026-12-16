@@ -418,7 +418,8 @@ nrq alerts compare old.json new.json --since "7 days ago" --svg card.svg
 Each file holds a policy with a `conditions` array, or one condition, using
 NerdGraph's field names. `--svg` also draws the result: each signal's values
 against the limit, and when each version opens. `nrq alerts compare --help`
-lists what a replay cannot cover.
+lists the main limits, and a
+condition that cannot be replayed shows `Not replayed:` with the reason.
 
 **Table Output:**
 ```

@@ -116,6 +116,7 @@ func TestStatusFeedEndsWithTheExitCodeAndLeaksNothing(t *testing.T) {
 
 		feed := readFeed(t, dir)
 		assert.Contains(t, feed, want)
+		assert.Contains(t, feed, `"progress":0`)
 		for _, private := range []string{key, name, "SecretEvent"} {
 			assert.NotContains(t, feed, private)
 		}

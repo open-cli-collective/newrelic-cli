@@ -93,7 +93,7 @@ func (o *compareOptions) compare(client *api.Client, before, after []alertreplay
 	}
 	defer endOnSignal(run)()
 	changes, err := alertreplay.Compare(client, before, after, alertreplay.Options{Account: account, Since: since, Until: until, Step: func(n, of int) {
-		_ = run.Status(statusfeed.Record{State: statusfeed.Working, Msg: fmt.Sprintf("Replaying condition %d of %d", n, of)})
+		_ = run.Status(statusfeed.Record{State: statusfeed.Working, Progress: statusfeed.Percent(n-1, of), Msg: fmt.Sprintf("Replaying condition %d of %d", n, of)})
 	}})
 	if err == nil {
 		err = o.show(changes)

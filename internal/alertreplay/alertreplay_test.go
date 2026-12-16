@@ -401,6 +401,9 @@ func TestEverySettingReplayReadsCountsAsAChange(t *testing.T) {
 		"account":     func(c *Condition) { c.NRQL.AccountID = 7 },
 		"eval delay":  func(c *Condition) { c.Signal.EvaluationDelay = 60 },
 		"expected":    func(c *Condition) { c.Expiration.IgnoreExpected = true },
+		"direction":   func(c *Condition) { c.BaselineDirection = "UPPER_ONLY" },
+		"seasonality": func(c *Condition) { c.Seasonality = "DAILY" },
+		"prediction":  func(c *Condition) { c.Terms[0].Prediction = map[string]any{"predictBy": 3600.0} },
 		"time limit":  func(c *Condition) { c.TimeLimit = 600 },
 	} {
 		c := base
@@ -607,6 +610,24 @@ func TestThePeriodStartsAndEndsWhereBothVersionsWindowsLineUp(t *testing.T) {
 	assert.Equal(t, int64(57600), c.Until.Unix())
 	assert.Equal(t, "Both versions open for the same problems", c.Headline())
 	assert.Contains(t, run(36100, 39000).Headline(), "Not replayed: the period is shorter than 1 hour")
+}
+
+func TestALossThatCompletesAfterThePeriodDoesNotOpen(t *testing.T) {
+	plain := static("CADENCE", 3600, 3600, "ALL")
+	plain.Name, plain.NRQL.Query = "A", "SELECT count(*) FROM Log"
+	plain.Terms[0].Threshold = 1e6
+	plain.Expiration = Expiration{Duration: 3600, Open: true}
+	sliding := plain
+	sliding.Signal.SlideBy = 300
+	var events []int64
+	for e := int64(0); e < 43200; e += 60 {
+		if e < 35000 || e >= 39000 {
+			events = append(events, e)
+		}
+	}
+	changes, err := Compare(&fakeNRDB{events: map[string][]int64{"": events}}, []Condition{plain}, []Condition{sliding}, Options{Since: time.Unix(0, 0), Until: time.Unix(36000, 0)})
+	require.NoError(t, err)
+	assert.Equal(t, "Neither version would have opened", changes[0].Headline())
 }
 
 func TestALossInsideOneWindowIsNotReplayed(t *testing.T) {

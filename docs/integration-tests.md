@@ -75,6 +75,22 @@ nrq config show
 
 ---
 
+### alerts compare
+
+Write two policy files that differ as each row says. Compare with the incidents
+New Relic opened (`SELECT * FROM NrAiIncident`) where you can.
+
+| Test | Command | Expected | Pass |
+|------|---------|----------|------|
+| Changed threshold, faceted query | `nrq alerts compare old.json new.json` | One row; counts for both versions and only-old or only-new opens | [ ] |
+| Whole window against a sliding one (`slideBy`) | `nrq alerts compare old.json new.json` | Both versions replayed, same SINCE and UNTIL | [ ] |
+| Query with `//` and `--` comments | `nrq alerts compare old.json new.json` | FIRST DATA is filled in | [ ] |
+| `BASELINE` condition | `nrq alerts compare old.json new.json` | `Not replayed:` with the reason | [ ] |
+| Card | `nrq alerts compare old.json new.json --svg card.svg` | The image opens in a browser and matches the row | [ ] |
+| Same file twice | `nrq alerts compare old.json old.json` | `No condition changed what it does` | [ ] |
+
+---
+
 ### dashboards
 
 | Test | Command | Expected | Pass |
@@ -273,6 +289,7 @@ each resource command, verify:
 |----------|-------|--------|--------|
 | apps | 7 | | |
 | alerts policies | 4 | | |
+| alerts compare | 6 | | |
 | dashboards | 4 | | |
 | deployments | 5 | | |
 | entities | 4 | | |

@@ -23,6 +23,10 @@ type Condition struct {
 	Terms      []Term     `json:"terms"`
 	Expiration Expiration `json:"expiration"`
 	TimeLimit  int64      `json:"violationTimeLimitSeconds"`
+
+	// Read only to notice that they changed: they apply to conditions that are not replayed.
+	BaselineDirection string `json:"baselineDirection"`
+	Seasonality       string `json:"signalSeasonality"`
 }
 
 // Signal is how a condition turns events into windows.
@@ -45,6 +49,7 @@ type Term struct {
 	Occurrences string  `json:"thresholdOccurrences"`
 	Operator    string  `json:"operator"`
 	Priority    string  `json:"priority"`
+	Prediction  any     `json:"prediction"`
 }
 
 // Expiration is what a condition does when its signal stops.
@@ -174,6 +179,9 @@ func (c Condition) Unsupported(account int) string {
 	for _, t := range c.Terms {
 		if t.Occurrences != "ALL" && t.Occurrences != "AT_LEAST_ONCE" {
 			return fmt.Sprintf("thresholdOccurrences is %q, not ALL or AT_LEAST_ONCE", t.Occurrences)
+		}
+		if t.Prediction != nil {
+			return "a threshold predicts ahead, which is not supported"
 		}
 		if _, ok := operators[t.Operator]; !ok {
 			return "unknown operator " + t.Operator

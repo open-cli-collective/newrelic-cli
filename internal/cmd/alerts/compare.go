@@ -21,6 +21,7 @@ import (
 type compareOptions struct {
 	*root.Options
 	since, until, svg string
+	hideSignalNames   bool
 }
 
 func newCompareCmd(opts *root.Options) *cobra.Command {
@@ -43,7 +44,11 @@ cover BASELINE conditions, queries with subqueries, muting, or an event timer
 that runs out before its window ends. For sliding windows with a "for at least"
 threshold, it counts one window per slide, which New Relic does not document. A
 condition with a short window reads less history than --since asks for; the
-period used is shown.`,
+period used is shown.
+
+The image names each signal by its FACET value, such as a host or a customer. Use
+--hide-signal-names when its readers should not see those; each condition's
+signals are then numbered from 1.`,
 		Example: `  nrq alerts compare old.json new.json
   nrq alerts compare old.json new.json --since "7 days ago" --svg card.svg
   git show main:policy.json > old.json && nrq alerts compare old.json policy.json`,
@@ -53,6 +58,7 @@ period used is shown.`,
 	cmd.Flags().StringVar(&o.since, "since", "30 days ago", "Start of the period to replay")
 	cmd.Flags().StringVar(&o.until, "until", "now", "End of the period to replay")
 	cmd.Flags().StringVar(&o.svg, "svg", "", "Also draw the result as an SVG image in this file")
+	cmd.Flags().BoolVar(&o.hideSignalNames, "hide-signal-names", false, "Number the signals in the image instead of naming them")
 	return cmd
 }
 
@@ -194,5 +200,5 @@ func (o *compareOptions) draw(changes []alertreplay.Change) error {
 	if o.svg == "" {
 		return nil
 	}
-	return os.WriteFile(o.svg, []byte(alertreplay.Card(changes)), 0o600)
+	return os.WriteFile(o.svg, []byte(alertreplay.Card(changes, alertreplay.CardOptions{HideSignalNames: o.hideSignalNames})), 0o600)
 }

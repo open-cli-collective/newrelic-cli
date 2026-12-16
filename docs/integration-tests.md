@@ -87,6 +87,7 @@ New Relic opened (`SELECT * FROM NrAiIncident`) where you can.
 | Query with `//` and `--` comments, and a changed threshold | `nrq alerts compare old.json new.json` | FIRST DATA is filled in | [ ] |
 | `BASELINE` condition | `nrq alerts compare old.json new.json` | `Not replayed:` with the reason | [ ] |
 | Card | `nrq alerts compare old.json new.json --svg card.svg` | The image opens in a browser and matches the row | [ ] |
+| Card without names, faceted query | `nrq alerts compare old.json new.json --svg card.svg --hide-signal-names` | The image says `Signal 1` where the card above names a facet value, and holds no facet value | [ ] |
 | Same file twice | `nrq alerts compare old.json old.json` | `No condition changed what it does` | [ ] |
 
 ---

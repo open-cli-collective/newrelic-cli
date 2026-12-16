@@ -418,7 +418,9 @@ nrq alerts compare old.json new.json --since "7 days ago" --svg card.svg
 Each file holds a policy with a `conditions` array, or one condition, using
 NerdGraph's field names. `--svg` also draws when each version opens, for up
 to 6 signals per condition. With only one signal to draw, it also shows that
-signal's values against the limit. `nrq alerts compare --help`
+signal's values against the limit. The image names each signal by its `FACET`
+value, such as a host or a customer; `--hide-signal-names` numbers them instead.
+`nrq alerts compare --help`
 lists the main limits, and a
 condition that cannot be replayed shows `Not replayed:` with the reason.
 

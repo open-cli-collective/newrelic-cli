@@ -160,7 +160,7 @@ func TestCardWithManySignals(t *testing.T) {
 		}
 	}
 	c.match()
-	svg := Card([]Change{c})
+	svg := Card([]Change{c}, CardOptions{})
 	first := svg[strings.Index(svg, ">store-"):strings.Index(svg, ">store-0<")]
 	assert.True(t, strings.HasPrefix(first, ">store-5<"))
 	today, change, ok := strings.Cut(first, ">With this change<")
@@ -169,6 +169,18 @@ func TestCardWithManySignals(t *testing.T) {
 	assert.NotContains(t, today, `class="open"`)
 	assert.Contains(t, change, `class="open"`)
 	assert.Contains(t, svg, "2 more signals opened and are not drawn")
+
+	hidden := Card([]Change{c}, CardOptions{HideSignalNames: true})
+	assert.NotContains(t, hidden, "store-")
+	assert.Contains(t, hidden, ">Signal 1<", "the row for the signal that differs")
+	assert.Contains(t, hidden, "Signal 1: only the new version opens", "its note uses the same number")
+}
+
+func TestHiddenNamesLeaveAnUnfacetedSignalUnnamed(t *testing.T) {
+	inc := Incident{Priority: "CRITICAL", Start: 60, Opened: 240, Closed: 600}
+	cond := static("CADENCE", 60, 60, "ALL")
+	c := Change{Name: "A", Since: time.Unix(0, 0), Until: time.Unix(36000, 0), Before: Version{Condition: &cond}, After: Version{Condition: &cond, Result: Result{Incidents: []Incident{inc}}}, OnlyAfter: []Incident{inc}}
+	assert.Equal(t, Card([]Change{c}, CardOptions{}), Card([]Change{c}, CardOptions{HideSignalNames: true}))
 }
 
 func TestTimeLimitReopensWhatIsStillWrong(t *testing.T) {
@@ -337,7 +349,7 @@ func TestCompareABurstThatOnlyTheNewVersionJudges(t *testing.T) {
 		"When data stops: nothing → closes after 1 hour",
 	}, Differences(*c.Before.Condition, *c.After.Condition))
 
-	svg := Card(changes)
+	svg := Card(changes, CardOptions{})
 	dec := xml.NewDecoder(strings.NewReader(svg))
 	for {
 		_, err := dec.Token()
@@ -364,7 +376,7 @@ func TestCompareAddedRemovedAndSkipped(t *testing.T) {
 	assert.Equal(t, "Removed condition: would not have opened", changes[1].Headline())
 	assert.LessOrEqual(t, db.queries, maxQueries, "a short window shortens the period")
 	assert.True(t, changes[1].Since.After(time.Unix(0, 0)))
-	assert.NotEmpty(t, Card(changes))
+	assert.NotEmpty(t, Card(changes, CardOptions{}))
 }
 
 func TestLoad(t *testing.T) {
@@ -624,11 +636,12 @@ func TestSettingsWithNoClearMeaningAreNotReplayed(t *testing.T) {
 		"aggregationTimer":     `{"signal":{"aggregationMethod":"EVENT_TIMER","aggregationDelay":60}}`,
 		"aggregationMethod":    `{"signal":{"aggregationMethod":"EVENT_TIMR","aggregationDelay":60}}`,
 		"fillOption":           `{"signal":{"aggregationDelay":60,"fillOption":"ZERO"}}`,
-		"thresholdOccurrences": `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","threshold":1,"thresholdDuration":60}]}`,
-		"thresholdDuration":    `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","threshold":1,"thresholdOccurrences":"ALL"}]}`,
+		"thresholdOccurrences": `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":1,"thresholdDuration":60}]}`,
+		"thresholdDuration":    `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":1,"thresholdOccurrences":"ALL"}]}`,
 		"no threshold":         `{"signal":{"aggregationDelay":60}}`,
-		"threshold is not set": `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`,
-		"":                     `{"signal":{"aggregationDelay":0,"aggregationTimer":null},"terms":[{"operator":"ABOVE","threshold":0,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
+		"threshold is not set": `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","thresholdOccurrences":"ALL"}]}`,
+		"priority is \"\"":     `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","threshold":1,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
+		"":                     `{"signal":{"aggregationDelay":0,"aggregationTimer":null},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":0,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
 	} {
 		var c Condition
 		require.NoError(t, json.Unmarshal([]byte(text), &c))

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -192,6 +193,9 @@ func (c Condition) Unsupported(account int) string {
 		return "it has no threshold"
 	}
 	for _, t := range c.Terms {
+		if !strings.EqualFold(t.Priority, "CRITICAL") && !strings.EqualFold(t.Priority, "WARNING") {
+			return fmt.Sprintf("a threshold's priority is %q, not CRITICAL or WARNING", t.Priority)
+		}
 		if math.IsNaN(t.Threshold) {
 			return "a threshold is not set"
 		}

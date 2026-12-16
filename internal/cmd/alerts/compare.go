@@ -25,7 +25,10 @@ type compareOptions struct {
 }
 
 func newCompareCmd(opts *root.Options) *cobra.Command {
-	o := &compareOptions{Options: opts}
+	return bindCompare(&compareOptions{Options: opts})
+}
+
+func bindCompare(o *compareOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "compare <old.json> <new.json>",
 		Short: "Replay two versions of NRQL alert conditions over past data",

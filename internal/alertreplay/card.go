@@ -52,9 +52,9 @@ func Card(changes []Change, o CardOptions) string {
 		}
 		if o.HideSignalNames {
 			c.names = map[string]string{}
-			for n, name := range ch.signals() {
+			for _, name := range ch.signals() {
 				if name != "" {
-					c.names[name] = fmt.Sprintf("Signal %d", n+1)
+					c.names[name] = fmt.Sprintf("Signal %d", len(c.names)+1)
 				}
 			}
 		}

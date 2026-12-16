@@ -170,6 +170,24 @@ func TestCompareFlags(t *testing.T) {
 	}
 }
 
+func TestHideSignalNamesReachesTheImage(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		o, _ := newOptions(t, "table")
+		args := []string{"--svg", o.svg}
+		if hide {
+			args = append(args, "--hide-signal-names")
+		}
+		require.NoError(t, bindCompare(o).ParseFlags(args))
+		list := changes()
+		list[0].After.Result.Incidents[0].Signal, list[0].OnlyAfter[0].Signal = "store-1", "store-1"
+		require.NoError(t, o.show(list))
+		card, err := os.ReadFile(o.svg)
+		require.NoError(t, err)
+		assert.Equal(t, !hide, strings.Contains(string(card), "store-1"))
+		assert.Equal(t, hide, strings.Contains(string(card), "Signal 1"))
+	}
+}
+
 func TestAFailureStillPrintsWhatFinished(t *testing.T) {
 	t.Setenv("STATUS_FEED_DIR", "")
 	served := 0

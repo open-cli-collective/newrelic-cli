@@ -176,6 +176,17 @@ func TestCardWithManySignals(t *testing.T) {
 	assert.Contains(t, hidden, "Signal 1: only the new version opens", "its note uses the same number")
 }
 
+func TestHiddenNamesAreNumberedFromOneWhenAFacetIsAdded(t *testing.T) {
+	cond := static("CADENCE", 60, 60, "ALL")
+	all := Incident{Priority: "CRITICAL", Start: 60, Opened: 240, Closed: 600}
+	one := all
+	one.Signal = "store-1"
+	c := Change{Name: "A", Since: time.Unix(0, 0), Until: time.Unix(36000, 0), Before: Version{Condition: &cond, Result: Result{Incidents: []Incident{all}}}, After: Version{Condition: &cond, Result: Result{Incidents: []Incident{one}}}}
+	svg := Card([]Change{c}, CardOptions{HideSignalNames: true})
+	assert.Contains(t, svg, ">Signal 1<")
+	assert.NotContains(t, svg, "Signal 2")
+}
+
 func TestHiddenNamesLeaveAnUnfacetedSignalUnnamed(t *testing.T) {
 	inc := Incident{Priority: "CRITICAL", Start: 60, Opened: 240, Closed: 600}
 	cond := static("CADENCE", 60, 60, "ALL")
@@ -632,16 +643,17 @@ func TestForAtLeastCountsOneWindowPerSlide(t *testing.T) {
 
 func TestSettingsWithNoClearMeaningAreNotReplayed(t *testing.T) {
 	for want, text := range map[string]string{
-		"aggregationDelay":     `{"signal":{"aggregationMethod":"CADENCE"}}`,
-		"aggregationTimer":     `{"signal":{"aggregationMethod":"EVENT_TIMER","aggregationDelay":60}}`,
-		"aggregationMethod":    `{"signal":{"aggregationMethod":"EVENT_TIMR","aggregationDelay":60}}`,
-		"fillOption":           `{"signal":{"aggregationDelay":60,"fillOption":"ZERO"}}`,
-		"thresholdOccurrences": `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":1,"thresholdDuration":60}]}`,
-		"thresholdDuration":    `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":1,"thresholdOccurrences":"ALL"}]}`,
-		"no threshold":         `{"signal":{"aggregationDelay":60}}`,
-		"threshold is not set": `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","thresholdOccurrences":"ALL"}]}`,
-		"priority is \"\"":     `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","threshold":1,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
-		"":                     `{"signal":{"aggregationDelay":0,"aggregationTimer":null},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":0,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
+		"aggregationDelay":         `{"signal":{"aggregationMethod":"CADENCE"}}`,
+		"aggregationTimer":         `{"signal":{"aggregationMethod":"EVENT_TIMER","aggregationDelay":60}}`,
+		"aggregationMethod":        `{"signal":{"aggregationMethod":"EVENT_TIMR","aggregationDelay":60}}`,
+		"fillOption":               `{"signal":{"aggregationDelay":60,"fillOption":"ZERO"}}`,
+		"thresholdOccurrences":     `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":1,"thresholdDuration":60}]}`,
+		"thresholdDuration":        `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":1,"thresholdOccurrences":"ALL"}]}`,
+		"no threshold":             `{"signal":{"aggregationDelay":60}}`,
+		"threshold is not set":     `{"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","operator":"ABOVE","thresholdOccurrences":"ALL"}]}`,
+		"priority is \"critical\"": `{"signal":{"aggregationDelay":60},"terms":[{"priority":"critical","operator":"ABOVE","threshold":1,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
+		"priority is \"\"":         `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","threshold":1,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
+		"":                         `{"signal":{"aggregationDelay":0,"aggregationTimer":null},"terms":[{"priority":"CRITICAL","operator":"ABOVE","threshold":0,"thresholdDuration":60,"thresholdOccurrences":"ALL"}]}`,
 	} {
 		var c Condition
 		require.NoError(t, json.Unmarshal([]byte(text), &c))

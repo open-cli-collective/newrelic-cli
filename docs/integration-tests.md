@@ -290,7 +290,7 @@ each resource command, verify:
 |----------|-------|--------|--------|
 | apps | 7 | | |
 | alerts policies | 4 | | |
-| alerts compare | 6 | | |
+| alerts compare | 7 | | |
 | dashboards | 4 | | |
 | deployments | 5 | | |
 | entities | 4 | | |

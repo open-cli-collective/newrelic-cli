@@ -21,32 +21,66 @@ type word struct {
 	depth      int
 }
 
+// opaque returns where the quoted text or comment that starts at i ends, or i when none does.
+func opaque(q string, i int) (end int, comment bool) {
+	until := func(mark string, from int) int {
+		if n := strings.Index(q[from:], mark); n >= 0 {
+			return from + n + len(mark)
+		}
+		return len(q)
+	}
+	switch {
+	case q[i] == '\'' || q[i] == '"' || q[i] == '`':
+		for j := i + 1; j < len(q); j++ {
+			switch q[j] {
+			case '\\':
+				j++
+			case q[i]:
+				return j + 1, false
+			}
+		}
+		return len(q), false
+	case strings.HasPrefix(q[i:], "--"), strings.HasPrefix(q[i:], "//"):
+		return until("\n", i), true
+	case strings.HasPrefix(q[i:], "/*"):
+		return until("*/", i+2), true
+	}
+	return i, false
+}
+
+// normalizeQuery removes comments and evens out the spacing outside quotes.
+func normalizeQuery(q string) string {
+	var out strings.Builder
+	space := false
+	for i := 0; i < len(q); {
+		end, comment := opaque(q, i)
+		if comment || end == i && strings.ContainsRune(" \t\r\n", rune(q[i])) {
+			space = true
+			i = max(end, i+1)
+			continue
+		}
+		if space && out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		space = false
+		end = max(end, i+1)
+		out.WriteString(q[i:end])
+		i = end
+	}
+	return out.String()
+}
+
 // words returns the bare words and top-level commas of a query, skipping quoted text and comments.
 func words(q string) []word {
 	var out []word
 	depth := 0
 	for i := 0; i < len(q); {
+		if end, _ := opaque(q, i); end > i {
+			i = end
+			continue
+		}
 		ch := q[i]
 		switch {
-		case ch == '\'' || ch == '"' || ch == '`':
-			i++
-			for i < len(q) && q[i] != ch {
-				if q[i] == '\\' {
-					i++
-				}
-				i++
-			}
-			i++
-		case strings.HasPrefix(q[i:], "--") || strings.HasPrefix(q[i:], "//"):
-			for i < len(q) && q[i] != '\n' {
-				i++
-			}
-		case strings.HasPrefix(q[i:], "/*"):
-			end := strings.Index(q[i+2:], "*/")
-			if end < 0 {
-				return out
-			}
-			i += end + 4
 		case ch == '(':
 			depth++
 			i++
@@ -91,7 +125,7 @@ func facetClause(q string) string {
 	if start < 0 {
 		return ""
 	}
-	return strings.Join(strings.Fields(q[start:end]), " ")
+	return normalizeQuery(q[start:end])
 }
 
 // windowQuery rewrites a condition's query to return, for each window, the value the condition

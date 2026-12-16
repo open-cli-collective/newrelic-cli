@@ -100,6 +100,36 @@ func TestGapFilling(t *testing.T) {
 	c.Signal.Fill = "LAST_VALUE"
 	assert.Empty(t, replay(c, ws, 1000).Incidents)
 	assert.Empty(t, replay(c, at(60, 5, -1, -1), 1000).Incidents, "a gap with nothing after it is not filled")
+
+	ws = at(60, 5, 0, -1, -1, 5)
+	ws[1].Null = true
+	assert.Empty(t, replay(c, ws, 1000).Incidents, "a null is not repeated as 0")
+
+	c.Signal.Fill = "STATIC"
+	c.Expiration.Duration = 60
+	assert.Len(t, replay(c, at(60, 5, -1, 5), 1000).Incidents, 1)
+	assert.Empty(t, replay(c, at(60, 5, -1, -1, 5), 1000).Incidents, "a gap longer than the expiration is not filled")
+
+	seven := 7.0
+	c.Signal.FillValue, c.Terms[0].Operator, c.Terms[0].Threshold = &seven, "ABOVE", 6
+	assert.Len(t, replay(c, at(60, 5, -1, 5), 1000).Incidents, 1)
+}
+
+func TestANullBreaksNoThreshold(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	c.Terms[0].Operator, c.Terms[0].Threshold = "BELOW", 1
+	ws := at(60, 0)
+	assert.Len(t, replay(c, ws, 1000).Incidents, 1)
+	ws[0].Null = true
+	assert.Empty(t, replay(c, ws, 1000).Incidents)
+}
+
+func TestWindowsAreJudgedInOrder(t *testing.T) {
+	c := static("EVENT_TIMER", 60, 60, "ALL")
+	ws := []Window{{Start: 0, End: 60, Value: 0, First: 1, Last: 119}, {Start: 60, End: 120, Value: 5, First: 61, Last: 62}}
+	r := replay(c, ws, 1000)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(179), r.Incidents[0].Opened)
 }
 
 func TestAFilledGapIsJudgedWhenDataReturns(t *testing.T) {
@@ -461,6 +491,18 @@ func TestEverySettingReplayReadsCountsAsAChange(t *testing.T) {
 	two.Terms = []Term{base.Terms[0], warning}
 	swapped.Terms = []Term{warning, base.Terms[0]}
 	assert.True(t, sameBehavior(two, swapped))
+	for a, b := range map[string]string{
+		"SELECT count(*) FROM Log WHERE m = 'a  b'":    "SELECT count(*) FROM Log WHERE m = 'a b'",
+		"SELECT count(*) FROM Log -- all\nWHERE a = 1": "SELECT count(*) FROM Log -- all WHERE a = 1",
+	} {
+		x, y := base, base
+		x.NRQL.Query, y.NRQL.Query = a, b
+		assert.False(t, sameBehavior(x, y), a)
+		assert.Equal(t, []string{"Query changed"}, Differences(x, y))
+	}
+	commented := base
+	commented.NRQL.Query = "SELECT /* all */ count(*) // n\n FROM Log"
+	assert.True(t, sameBehavior(base, commented))
 	assert.Equal(t, warning, swapped.Terms[0], "the caller's order is kept")
 	assert.Empty(t, Differences(base, renamed))
 }
@@ -582,8 +624,10 @@ func TestSettingsWithNoClearMeaningAreNotReplayed(t *testing.T) {
 		"aggregationTimer":     `{"signal":{"aggregationMethod":"EVENT_TIMER","aggregationDelay":60}}`,
 		"aggregationMethod":    `{"signal":{"aggregationMethod":"EVENT_TIMR","aggregationDelay":60}}`,
 		"fillOption":           `{"signal":{"aggregationDelay":60,"fillOption":"ZERO"}}`,
-		"thresholdOccurrences": `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE"}]}`,
-		"":                     `{"signal":{"aggregationDelay":0,"aggregationTimer":null},"terms":[{"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`,
+		"thresholdOccurrences": `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","threshold":1}]}`,
+		"no threshold":         `{"signal":{"aggregationDelay":60}}`,
+		"threshold is not set": `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`,
+		"":                     `{"signal":{"aggregationDelay":0,"aggregationTimer":null},"terms":[{"operator":"ABOVE","threshold":0,"thresholdOccurrences":"ALL"}]}`,
 	} {
 		var c Condition
 		require.NoError(t, json.Unmarshal([]byte(text), &c))

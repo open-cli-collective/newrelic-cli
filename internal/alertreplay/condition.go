@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"time"
 )
@@ -72,6 +73,17 @@ func (c *Condition) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = Condition(p)
+	return nil
+}
+
+// UnmarshalJSON keeps an omitted threshold distinct from 0.
+func (t *Term) UnmarshalJSON(data []byte) error {
+	type plain Term
+	p := plain{Threshold: math.NaN()}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*t = Term(p)
 	return nil
 }
 
@@ -176,7 +188,13 @@ func (c Condition) Unsupported(account int) string {
 	default:
 		return "unknown fillOption " + c.Signal.Fill
 	}
+	if len(c.Terms) == 0 {
+		return "it has no threshold"
+	}
 	for _, t := range c.Terms {
+		if math.IsNaN(t.Threshold) {
+			return "a threshold is not set"
+		}
 		if t.Occurrences != "ALL" && t.Occurrences != "AT_LEAST_ONCE" {
 			return fmt.Sprintf("thresholdOccurrences is %q, not ALL or AT_LEAST_ONCE", t.Occurrences)
 		}

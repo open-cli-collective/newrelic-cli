@@ -121,14 +121,15 @@ func fill(c Condition, ws []Window) []Window {
 		return ws
 	}
 	var out []Window
+	last := Window{Null: true} // the last window with a value
 	for i, w := range ws {
 		if i > 0 {
 			gap := w.Start - ws[i-1].End
 			if c.Expiration.Duration == 0 || gap <= c.Expiration.Duration {
 				for t := ws[i-1].Start + c.step(); t < w.Start; t += c.step() {
-					f := Window{Start: t, End: t + c.Signal.Window, Value: ws[i-1].Value, First: w.First, Last: w.First, filled: true}
+					f := Window{Start: t, End: t + c.Signal.Window, Value: last.Value, Null: last.Null, First: w.First, Last: w.First, filled: true}
 					if opt == "STATIC" {
-						f.Value = 0
+						f.Value, f.Null = 0, false
 						if c.Signal.FillValue != nil {
 							f.Value = *c.Signal.FillValue
 						}
@@ -138,6 +139,9 @@ func fill(c Condition, ws []Window) []Window {
 			}
 		}
 		out = append(out, w)
+		if !w.Null {
+			last = w
+		}
 	}
 	return out
 }

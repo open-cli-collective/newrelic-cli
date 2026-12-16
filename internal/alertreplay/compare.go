@@ -178,7 +178,7 @@ func sameBehavior(a, b Condition) bool {
 		}
 		c.Terms = slices.Clone(c.Terms)
 		slices.SortFunc(c.Terms, func(a, b Term) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
-		c.NRQL.Query = strings.Join(strings.Fields(c.NRQL.Query), " ")
+		c.NRQL.Query = normalizeQuery(c.NRQL.Query)
 		return c
 	}
 	return reflect.DeepEqual(behavior(a), behavior(b))
@@ -194,7 +194,7 @@ func Differences(a, b Condition) []string {
 	}
 	onOff := map[bool]string{true: "on", false: "off"}
 	add("Condition", onOff[a.enabled()], onOff[b.enabled()])
-	if strings.Join(strings.Fields(a.NRQL.Query), " ") != strings.Join(strings.Fields(b.NRQL.Query), " ") {
+	if normalizeQuery(a.NRQL.Query) != normalizeQuery(b.NRQL.Query) {
 		out = append(out, "Query changed")
 	}
 	add("Type", a.Type, b.Type)

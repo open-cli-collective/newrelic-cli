@@ -96,7 +96,7 @@ func readFeed(t *testing.T, dir string) string {
 func TestStatusFeedEndsWithTheExitCodeAndLeaksNothing(t *testing.T) {
 	const key, name, query = "NRAK-TESTKEY", "Secret condition", "SELECT count(*) FROM SecretEvent"
 	condition := filepath.Join(t.TempDir(), "c.json")
-	require.NoError(t, os.WriteFile(condition, []byte(`{"name":"`+name+`","nrql":{"query":"`+query+`"},"signal":{"aggregationDelay":60}}`), 0o600))
+	require.NoError(t, os.WriteFile(condition, []byte(`{"name":"`+name+`","nrql":{"query":"`+query+`"},"signal":{"aggregationDelay":60},"terms":[{"threshold":1,"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`), 0o600))
 	after, err := alertreplay.Load(condition)
 	require.NoError(t, err)
 

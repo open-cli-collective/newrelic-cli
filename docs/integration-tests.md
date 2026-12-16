@@ -300,7 +300,7 @@ each resource command, verify:
 | users | 4 | | |
 | config | 5 | | |
 | Edge cases | ~15 | | |
-| **TOTAL** | ~69 | | |
+| **TOTAL** | ~75 | | |
 
 ---
 

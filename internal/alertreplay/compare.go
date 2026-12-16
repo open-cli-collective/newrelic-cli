@@ -168,6 +168,16 @@ func sameBehavior(a, b Condition) bool {
 		} else {
 			c.Signal.Timer = 0
 		}
+		if c.Signal.Fill == "" {
+			c.Signal.Fill = "NONE"
+		}
+		if c.Signal.Fill != "STATIC" {
+			c.Signal.FillValue = nil
+		} else if c.Signal.FillValue == nil {
+			c.Signal.FillValue = new(float64)
+		}
+		c.Terms = slices.Clone(c.Terms)
+		slices.SortFunc(c.Terms, func(a, b Term) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
 		c.NRQL.Query = strings.Join(strings.Fields(c.NRQL.Query), " ")
 		return c
 	}

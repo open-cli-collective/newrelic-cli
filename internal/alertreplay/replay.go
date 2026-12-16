@@ -82,6 +82,9 @@ func judge(c Condition, ws []Window, until int64) []judged {
 		switch strings.ToUpper(c.Signal.Method) {
 		case "CADENCE":
 			at = w.End + c.Signal.Delay
+			if w.filled {
+				at = max(at, w.First)
+			}
 		case "EVENT_TIMER":
 			at = w.Last + c.Signal.Timer
 		default:
@@ -123,7 +126,7 @@ func fill(c Condition, ws []Window) []Window {
 			gap := w.Start - ws[i-1].End
 			if c.Expiration.Duration == 0 || gap <= c.Expiration.Duration {
 				for t := ws[i-1].Start + c.step(); t < w.Start; t += c.step() {
-					f := Window{Start: t, End: t + c.Signal.Window, Value: ws[i-1].Value, First: w.First, Last: w.First}
+					f := Window{Start: t, End: t + c.Signal.Window, Value: ws[i-1].Value, First: w.First, Last: w.First, filled: true}
 					if opt == "STATIC" {
 						f.Value = 0
 						if c.Signal.FillValue != nil {

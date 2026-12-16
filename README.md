@@ -416,15 +416,16 @@ nrq alerts compare old.json new.json --since "7 days ago" --svg card.svg
 ```
 
 Each file holds a policy with a `conditions` array, or one condition, using
-NerdGraph's field names. `--svg` also draws the result: each signal's values
-against the limit, and when each version opens. `nrq alerts compare --help`
+NerdGraph's field names. `--svg` also draws when each version opens, for up
+to 6 signals per condition. With only one signal to draw, it also shows that
+signal's values against the limit. `nrq alerts compare --help`
 lists the main limits, and a
 condition that cannot be replayed shows `Not replayed:` with the reason.
 
 **Table Output:**
 ```
-CONDITION                    OLD OPENS  NEW OPENS  ONLY OLD  ONLY NEW  SINCE (UTC)          UNTIL (UTC)          FIRST DATA (UTC)     RESULT
-Payment declines (per store) 0          1          0         1         2026-03-02 00:00:00  2026-03-03 00:00:00  2026-03-02 07:00:00  Opens once where today's version stays silent
+CONDITION                    OLD OPENS  NEW OPENS  ONLY OLD  ONLY NEW  SINCE                 UNTIL                 FIRST DATA            RESULT
+Payment declines (per store) 0          1          0         1         2026-03-02T00:00:00Z  2026-03-03T00:00:00Z  2026-03-02T07:00:00Z  Opens once where today's version stays silent
 ```
 
 ---

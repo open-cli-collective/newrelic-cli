@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"slices"
@@ -99,6 +100,45 @@ func TestGapFilling(t *testing.T) {
 	c.Signal.Fill = "LAST_VALUE"
 	assert.Empty(t, replay(c, ws, 1000).Incidents)
 	assert.Empty(t, replay(c, at(60, 5, -1, -1), 1000).Incidents, "a gap with nothing after it is not filled")
+}
+
+func TestAFilledGapIsJudgedWhenDataReturns(t *testing.T) {
+	values := make([]float64, 62)
+	for i := range values {
+		values[i] = -1
+	}
+	values[0], values[61] = 5, 5
+	for method, opened := range map[string]int64{"CADENCE": 3661, "EVENT_FLOW": 3661, "EVENT_TIMER": 3721} {
+		c := static(method, 60, 60, "ALL")
+		c.Terms[0].Operator, c.Terms[0].Threshold, c.Signal.Fill = "BELOW", 1, "STATIC"
+		r := replay(c, at(60, values...), 10000)
+		require.Len(t, r.Incidents, 1, method)
+		assert.Equal(t, opened, r.Incidents[0].Opened, method)
+	}
+}
+
+func TestCardWithManySignals(t *testing.T) {
+	cond := static("CADENCE", 60, 60, "ALL")
+	old, changed := cond, cond
+	changed.Terms = []Term{{Threshold: 1, Duration: 60, Occurrences: "ALL", Operator: "ABOVE", Priority: "CRITICAL"}}
+	c := Change{Name: "A", Since: time.Unix(0, 0), Until: time.Unix(36000, 0), FirstData: time.Unix(0, 0), Before: Version{Condition: &old}, After: Version{Condition: &changed}}
+	for i := range maxRows + 2 {
+		inc := Incident{Signal: fmt.Sprintf("store-%d", i), Priority: "CRITICAL", Start: 60, Opened: 240, Closed: 600}
+		c.After.Result.Incidents = append(c.After.Result.Incidents, inc)
+		if i != 5 {
+			c.Before.Result.Incidents = append(c.Before.Result.Incidents, inc)
+		}
+	}
+	c.match()
+	svg := Card([]Change{c})
+	first := svg[strings.Index(svg, ">store-"):strings.Index(svg, ">store-0<")]
+	assert.True(t, strings.HasPrefix(first, ">store-5<"))
+	today, change, ok := strings.Cut(first, ">With this change<")
+	require.True(t, ok)
+	assert.Contains(t, today, ">Today<")
+	assert.NotContains(t, today, `class="open"`)
+	assert.Contains(t, change, `class="open"`)
+	assert.Contains(t, svg, "2 more signals opened and are not drawn")
 }
 
 func TestTimeLimitReopensWhatIsStillWrong(t *testing.T) {
@@ -382,7 +422,7 @@ func TestWindowsThatSlideTooFinelyAreNotReplayed(t *testing.T) {
 func TestEverySettingReplayReadsCountsAsAChange(t *testing.T) {
 	base := static("EVENT_FLOW", 60, 60, "AT_LEAST_ONCE")
 	base.NRQL.Query = "SELECT count(*) FROM Log"
-	off, zero := false, 0.0
+	off, zero, five := false, 0.0, 5.0
 	for name, change := range map[string]func(*Condition){
 		"enabled":     func(c *Condition) { c.Enabled = &off },
 		"type":        func(c *Condition) { c.Type = "BASELINE" },
@@ -392,7 +432,7 @@ func TestEverySettingReplayReadsCountsAsAChange(t *testing.T) {
 		"delay":       func(c *Condition) { c.Signal.Delay = 60 },
 		"slide":       func(c *Condition) { c.Signal.SlideBy = 30 },
 		"fill":        func(c *Condition) { c.Signal.Fill = "STATIC" },
-		"fill value":  func(c *Condition) { c.Signal.FillValue = &zero },
+		"fill value":  func(c *Condition) { c.Signal.Fill, c.Signal.FillValue = "STATIC", &five },
 		"threshold":   func(c *Condition) { c.Terms[0].Threshold = 2.0000001 },
 		"duration":    func(c *Condition) { c.Terms[0].Duration = 180 },
 		"occurrences": func(c *Condition) { c.Terms[0].Occurrences = "ALL" },
@@ -414,7 +454,14 @@ func TestEverySettingReplayReadsCountsAsAChange(t *testing.T) {
 	}
 	renamed := base
 	renamed.Name, renamed.Type, renamed.NRQL.Query = "new name", "STATIC", "SELECT  count(*)\nFROM Log"
+	renamed.Signal.Fill, renamed.Signal.FillValue = "NONE", &zero
 	assert.True(t, sameBehavior(base, renamed))
+	warning := Term{Threshold: 1, Duration: 60, Occurrences: "ALL", Operator: "ABOVE", Priority: "WARNING"}
+	two, swapped := base, base
+	two.Terms = []Term{base.Terms[0], warning}
+	swapped.Terms = []Term{warning, base.Terms[0]}
+	assert.True(t, sameBehavior(two, swapped))
+	assert.Equal(t, warning, swapped.Terms[0], "the caller's order is kept")
 	assert.Empty(t, Differences(base, renamed))
 }
 

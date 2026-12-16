@@ -18,6 +18,7 @@ type Window struct {
 	Value       float64
 	Null        bool
 	First, Last int64
+	filled      bool // New Relic's gap filling made it once later data arrived
 }
 
 // Series is each signal's windows that have data, in order. A condition has one signal per facet value.

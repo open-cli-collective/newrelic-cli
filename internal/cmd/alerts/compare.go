@@ -151,14 +151,14 @@ func (o *compareOptions) show(changes []alertreplay.Change) error {
 		}
 		firstData := "-"
 		if !c.FirstData.IsZero() {
-			firstData = c.FirstData.Format(time.DateTime)
+			firstData = c.FirstData.Format(time.RFC3339)
 		}
 		rows[i] = []string{
 			c.Name, count(len(c.Before.Result.Incidents)), count(len(c.After.Result.Incidents)),
-			count(len(c.OnlyBefore)), count(len(c.OnlyAfter)), c.Since.Format(time.DateTime), c.Until.Format(time.DateTime), firstData, c.Headline(),
+			count(len(c.OnlyBefore)), count(len(c.OnlyAfter)), c.Since.Format(time.RFC3339), c.Until.Format(time.RFC3339), firstData, c.Headline(),
 		}
 	}
-	if err := v.Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE (UTC)", "UNTIL (UTC)", "FIRST DATA (UTC)", "RESULT"}, rows); err != nil {
+	if err := v.Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE", "UNTIL", "FIRST DATA", "RESULT"}, rows); err != nil {
 		return err
 	}
 	return o.draw(changes)

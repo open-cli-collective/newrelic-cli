@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -163,5 +164,18 @@ func TestIsQueryTooLarge(t *testing.T) {
 	assert.True(t, IsQueryTooLarge(graphQL("SERVER_ERROR")))
 	assert.False(t, IsQueryTooLarge(graphQL("VALIDATION")))
 	assert.False(t, IsQueryTooLarge(ErrUnauthorized))
+
+	stop := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
+	client := NewWithConfig(ClientConfig{APIKey: "key", AccountID: "1", Timeout: 20 * time.Millisecond})
+	client.NerdGraphURL = slow.URL
+	_, err := client.QueryNRQL("SELECT 1")
+	require.Error(t, err)
+	assert.True(t, IsQueryTooLarge(err))
+	close(stop)
+	slow.Close()
+	_, err = client.QueryNRQL("SELECT 1")
+	require.Error(t, err)
+	assert.False(t, IsQueryTooLarge(err), "refused")
 	assert.False(t, IsQueryTooLarge(&APIError{StatusCode: http.StatusTooManyRequests}))
 }

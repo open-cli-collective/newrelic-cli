@@ -54,6 +54,25 @@ func IsUnauthorized(err error) bool {
 	return false
 }
 
+// IsQueryTooLarge returns true if NRDB gave up on a query that a shorter time range may let it
+// finish: it timed out, or failed while computing the result.
+func IsQueryTooLarge(err error) bool {
+	var timeout interface{ Timeout() bool }
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return true
+	}
+	var gqlErr *GraphQLError
+	if errors.As(err, &gqlErr) {
+		for _, e := range gqlErr.Errors {
+			switch e.Extensions["errorClass"] {
+			case "TIMEOUT", "SERVER_ERROR":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // GraphQLError represents an error from a NerdGraph query. Message is the
 // first error's message (kept for back-compat); Errors carries the full set
 // with their `path` / `extensions`, which often hold the actionable detail —

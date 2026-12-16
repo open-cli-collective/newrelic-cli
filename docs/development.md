@@ -32,6 +32,7 @@ newrelic-cli/
 ├── cmd/nrq/main.go
 ├── api/          # public New Relic API client package
 ├── internal/
+│   ├── alertreplay/ # replays NRQL alert conditions over past data
 │   ├── ascode/   # stderr note before writes to resources managed as code
 │   ├── cmd/      # Cobra commands by resource
 │   ├── config/   # non-secret config
@@ -114,6 +115,58 @@ Local convenience copy, if present: `../cli-common/docs/scriptability.md`
 - `NEWRELIC_CLI_KEYRING_PASSPHRASE` - file-backend passphrase for headless use.
 - `NEWRELIC_CLI_NO_AS_CODE_NOTICE` - `1`/`true` hides the stderr note printed
   before writes to resources commonly managed as code (`internal/ascode`).
+- `STATUS_FEED_DIR`, `STATUS_FEED_PARENT` - set by a host that shows progress;
+  see Status Feed.
+
+## Status Feed
+
+`nrq alerts compare` writes a status feed with
+`github.com/piekstra/status-feed`. Its messages give counts only, never
+condition names, signal names or queries, and `End` carries
+the code the process returns: `exitcode.FromError` when the command finishes or
+fails, and 130 or 143 with state `idle` when a signal stops it (`endOnSignal`).
+
+Shared status feed policy (§5.1):
+
+```md
+Source of truth: https://github.com/open-cli-collective/cli-common/blob/main/docs/output-and-rendering.md
+Local convenience copy, if present: `../cli-common/docs/output-and-rendering.md`
+```
+
+## Alert Replay
+
+`nrq alerts compare` runs `internal/alertreplay`: `Fetch` reads each aggregation
+window (value, event count, first and last event time) with one NRQL query for
+as many windows as fit in New Relic's 366-bucket limit (`windowsPerQuery`, fewer
+for sliding windows), `Replay` applies the condition to those windows without any API
+call, `Compare` pairs incidents across the two versions, and `Card` draws them
+as SVG, so drawing needs no browser.
+
+New Relic's documentation leaves some evaluation rules open. These were read
+from the open and close times in an account's `NrAiIncident` events, which is
+also how to check a change to `Replay`:
+
+- Windows start at multiples of the window length since the Unix epoch, or of the
+  slide for sliding windows.
+- Event flow needs a later event from the same facet. An event from another
+  facet does not close the window.
+- `violationTimeLimitSeconds` counts from the end of the window that completed
+  the threshold, not from when the incident was recorded. A signal that is still
+  breaching opens again once it completes the whole threshold duration again.
+- A lost signal that closes an incident does so `expirationDuration` after the
+  last event.
+
+A one-time check replayed each condition behind 30 days of threshold incidents
+and matched by condition and breach time. 275 of 290 incidents of standing
+conditions matched. Of the other 15, 11 had expired data or began before the
+replayed period, 3 were a manual close, a double record and a pairing mistake in
+the check, and 1 is unexplained. Conditions created or edited while already breaching matched
+less (35 of 49), because a replay does not know when a condition existed. The
+tool for that check is not in this repo, so the tests in `internal/alertreplay`
+are what a change to `Replay` must pass.
+
+Not confirmed that way: how many sliding windows make up a "for at least"
+duration. `Replay` counts one per slide.
 
 ## Managed-As-Code Note
 
@@ -169,6 +222,7 @@ Local convenience copy, if present: `../.github`
 ## Dependencies
 
 - `github.com/open-cli-collective/cli-common` - shared credential storage.
+- `github.com/piekstra/status-feed` - progress for long-running commands.
 - `github.com/spf13/cobra` - command framework.
 - `github.com/fatih/color` - terminal color support.
 - `github.com/stretchr/testify` - test assertions.

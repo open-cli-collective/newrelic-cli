@@ -2,6 +2,12 @@
 // These codes allow shell scripts to programmatically handle different error conditions.
 package exitcode
 
+import (
+	"errors"
+
+	"github.com/open-cli-collective/newrelic-cli/api"
+)
+
 // Exit codes for the CLI
 const (
 	// Success indicates successful execution
@@ -25,6 +31,20 @@ const (
 	// ServerError indicates a server error (5xx)
 	ServerError = 6
 )
+
+// FromError maps a command's error to the process's exit code.
+func FromError(err error) int {
+	var apiErr *api.APIError
+	switch {
+	case err == nil:
+		return Success
+	case errors.As(err, &apiErr):
+		return FromHTTPStatus(apiErr.StatusCode)
+	case errors.Is(err, api.ErrAPIKeyRequired), errors.Is(err, api.ErrAccountIDRequired):
+		return ConfigError
+	}
+	return GeneralError
+}
 
 // FromHTTPStatus maps HTTP status codes to exit codes
 func FromHTTPStatus(status int) int {

@@ -587,5 +587,35 @@ func TestAPeriodThatEndsInsideAWindow(t *testing.T) {
 
 	fast := other
 	fast.Signal.Window = 480
-	assert.Equal(t, int64(7200), sharedEnd(time.Unix(14000, 0), &flow, &fast).Unix())
+	assert.Equal(t, int64(7200), sharedStep(&flow, &fast))
+}
+
+func TestThePeriodStartsAndEndsWhereBothVersionsWindowsLineUp(t *testing.T) {
+	minute := static("CADENCE", 60, 60, "ALL")
+	minute.Name, minute.NRQL.Query = "A", "SELECT count(*) FROM Log"
+	minute.Terms[0].Threshold = 0
+	hour := minute
+	hour.Signal.Window = 3600
+	events := map[string][]int64{"": {36010, 36070, 36130, 50000}}
+	run := func(since, until int64) Change {
+		changes, err := Compare(&fakeNRDB{events: events}, []Condition{minute}, []Condition{hour}, Options{Since: time.Unix(since, 0), Until: time.Unix(until, 0)})
+		require.NoError(t, err)
+		return changes[0]
+	}
+	c := run(39000, 60000)
+	assert.Equal(t, int64(39600), c.Since.Unix())
+	assert.Equal(t, int64(57600), c.Until.Unix())
+	assert.Equal(t, "Both versions open for the same problems", c.Headline())
+	assert.Contains(t, run(36100, 39000).Headline(), "Not replayed: the period is shorter than 1 hour")
+}
+
+func TestALossInsideOneWindowIsNotReplayed(t *testing.T) {
+	c := static("CADENCE", 3600, 3600, "ALL")
+	c.NRQL.Query = "SELECT count(*) FROM Log"
+	c.Expiration = Expiration{Duration: 600, Open: true}
+	assert.Contains(t, c.Unsupported(1), "lost inside one window")
+	c.Expiration.Duration = 3600
+	assert.Empty(t, c.Unsupported(1))
+	c.Expiration = Expiration{Duration: 600}
+	assert.Empty(t, c.Unsupported(1))
 }

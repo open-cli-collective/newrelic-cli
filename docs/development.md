@@ -123,7 +123,8 @@ Local convenience copy, if present: `../cli-common/docs/scriptability.md`
 `nrq alerts compare` writes a status feed with
 `github.com/piekstra/status-feed`. Its messages give counts only, never
 condition names, signal names or queries, and `End` carries
-`exitcode.FromError`, the code the process returns.
+the code the process returns: `exitcode.FromError` when the command finishes or
+fails, and 130 or 143 with state `idle` when a signal stops it (`endOnSignal`).
 
 Shared status feed policy (§5.1):
 

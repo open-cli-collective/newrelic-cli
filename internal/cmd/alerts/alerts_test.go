@@ -45,8 +45,8 @@ func changes() []alertreplay.Change {
 func TestShowPlain(t *testing.T) {
 	o, out := newOptions(t, "plain")
 	require.NoError(t, o.show(changes()))
-	assert.Equal(t, "Declines\t0\t1\t0\t1\t2026-03-01 23:00:00\t2026-03-01 23:10:00\tOpens once where today's version stays silent\n"+
-		"Learned\t-\t-\t-\t-\t2026-03-01 23:00:00\t-\tNot replayed: BASELINE conditions\n", out.String())
+	assert.Equal(t, "Declines\t0\t1\t0\t1\t2026-03-01 23:00:00\t2026-03-02 00:00:00\t2026-03-01 23:10:00\tOpens once where today's version stays silent\n"+
+		"Learned\t-\t-\t-\t-\t2026-03-01 23:00:00\t2026-03-02 00:00:00\t-\tNot replayed: BASELINE conditions\n", out.String())
 	assert.FileExists(t, o.svg)
 }
 

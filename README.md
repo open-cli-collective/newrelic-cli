@@ -422,8 +422,8 @@ lists what a replay cannot cover.
 
 **Table Output:**
 ```
-CONDITION                    OLD OPENS  NEW OPENS  ONLY OLD  ONLY NEW  SINCE (UTC)          FIRST DATA (UTC)     RESULT
-Payment declines (per store) 0          1          0         1         2026-03-02 00:00:00  2026-03-02 07:00:00  Opens once where today's version stays silent
+CONDITION                    OLD OPENS  NEW OPENS  ONLY OLD  ONLY NEW  SINCE (UTC)          UNTIL (UTC)          FIRST DATA (UTC)     RESULT
+Payment declines (per store) 0          1          0         1         2026-03-02 00:00:00  2026-03-03 00:00:00  2026-03-02 07:00:00  Opens once where today's version stays silent
 ```
 
 ---

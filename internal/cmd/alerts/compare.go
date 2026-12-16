@@ -36,7 +36,7 @@ matched by id, then by name, and only those whose behavior differs are replayed.
 Use an empty file (or /dev/null) for a side that does not exist.
 
 The replay reads each aggregation window's value and works out when New Relic
-would have judged it. It ends at the last window both versions complete. Opening times leave out the delay before events reach New
+would have judged it. It starts and ends where both versions' windows line up. Opening times leave out the delay before events reach New
 Relic, which can be minutes for metrics polled from a cloud provider. It does not
 cover BASELINE conditions, queries with subqueries, muting, or an event timer
 that runs out before its window ends. For sliding windows with a "for at least"
@@ -155,10 +155,10 @@ func (o *compareOptions) show(changes []alertreplay.Change) error {
 		}
 		rows[i] = []string{
 			c.Name, count(len(c.Before.Result.Incidents)), count(len(c.After.Result.Incidents)),
-			count(len(c.OnlyBefore)), count(len(c.OnlyAfter)), c.Since.Format(time.DateTime), firstData, c.Headline(),
+			count(len(c.OnlyBefore)), count(len(c.OnlyAfter)), c.Since.Format(time.DateTime), c.Until.Format(time.DateTime), firstData, c.Headline(),
 		}
 	}
-	if err := v.Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE (UTC)", "FIRST DATA (UTC)", "RESULT"}, rows); err != nil {
+	if err := v.Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE (UTC)", "UNTIL (UTC)", "FIRST DATA (UTC)", "RESULT"}, rows); err != nil {
 		return err
 	}
 	return o.draw(changes)

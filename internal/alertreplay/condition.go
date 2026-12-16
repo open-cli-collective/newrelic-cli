@@ -143,6 +143,8 @@ func (c Condition) Unsupported(account int) string {
 		return fmt.Sprintf("it reads account %d, and nrq is set to another", c.NRQL.AccountID)
 	case c.Signal.EvaluationDelay != 0:
 		return "evaluationDelay is not supported"
+	case (c.Expiration.Open || c.Expiration.Close) && c.Expiration.Duration > 0 && c.Expiration.Duration < c.Signal.Window:
+		return "its signal can be lost inside one window, where the replay cannot see it"
 	case c.Expiration.Open && c.Expiration.IgnoreExpected:
 		return "ignoreOnExpectedTermination is not supported"
 	}

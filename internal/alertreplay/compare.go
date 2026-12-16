@@ -54,7 +54,8 @@ func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) 
 			o.Step(n+1, len(pairs))
 		}
 		c := Change{Before: Version{Condition: p[0]}, After: Version{Condition: p[1]}, Since: o.Since, Until: o.Until}
-		c.Until = sharedEnd(o.Until, p[0], p[1])
+		step := sharedStep(p[0], p[1])
+		c.Until = time.Unix(o.Until.Unix()/step*step, 0).UTC()
 		until := c.Until
 		for _, v := range []*Version{&c.Before, &c.After} {
 			if v.Condition == nil {
@@ -68,6 +69,10 @@ func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) 
 			if s := until.Add(-longest); s.After(c.Since) {
 				c.Since = s
 			}
+		}
+		c.Since = time.Unix((c.Since.Unix()+step-1)/step*step, 0).UTC()
+		if c.Skipped == "" && !c.Since.Before(until) {
+			c.Skipped = "the period is shorter than " + Span(step) + ", the time both versions' windows take to line up"
 		}
 		if c.Skipped == "" {
 			for _, v := range []*Version{&c.Before, &c.After} {
@@ -87,9 +92,10 @@ func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) 
 	return changes, nil
 }
 
-// sharedEnd moves the end of the period back to where a window of every version ends. Past that point
-// one version would have unread events, which look the same as a signal that stopped.
-func sharedEnd(until time.Time, versions ...*Condition) time.Time {
+// sharedStep returns the shortest time after which windows of every version start together. A period
+// that starts and ends on it gives each version the same events. Otherwise the events one version
+// has not read look the same as a signal that stopped.
+func sharedStep(versions ...*Condition) int64 {
 	step := int64(1)
 	for _, c := range versions {
 		if c != nil {
@@ -100,7 +106,7 @@ func sharedEnd(until time.Time, versions ...*Condition) time.Time {
 			step = step / a * c.step()
 		}
 	}
-	return time.Unix(until.Unix()/step*step, 0).UTC()
+	return step
 }
 
 func (v *Version) run(q Querier, since, until time.Time) error {

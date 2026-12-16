@@ -171,6 +171,7 @@ func TestCompareFlags(t *testing.T) {
 }
 
 func TestAFailureStillPrintsWhatFinished(t *testing.T) {
+	t.Setenv("STATUS_FEED_DIR", "")
 	served := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if served++; served > 1 {

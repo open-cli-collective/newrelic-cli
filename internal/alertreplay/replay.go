@@ -100,18 +100,22 @@ func judge(c Condition, ws []Window, until int64) []judged {
 	return out
 }
 
-// firstEventFrom returns the first known event at or after t. When t falls between a window's
-// first and last event, the event is somewhere in between and t is the earliest it can be.
+// firstEventFrom returns the first known event at or after t, or 0. When the only windows that reach
+// t hold earlier events too, the event is somewhere after t, and t is the earliest it can be.
+// Sliding windows overlap, so a later one that still covers t can give the exact event.
 func firstEventFrom(ws []Window, t int64) int64 {
+	var earliest int64
 	for _, w := range ws {
-		if w.First >= t {
+		switch {
+		case w.First >= t && (earliest == 0 || w.Start <= t):
 			return w.First
-		}
-		if w.Last >= t {
-			return t
+		case w.First >= t:
+			return earliest
+		case w.Last >= t:
+			earliest = t
 		}
 	}
-	return 0
+	return earliest
 }
 
 // fill adds the windows New Relic fills between two that have data.

@@ -774,3 +774,30 @@ func TestCompareKeepsWhatItFinishedBeforeAnError(t *testing.T) {
 	require.Len(t, changes, 1)
 	assert.Equal(t, "A", changes[0].Name)
 }
+
+func TestASlidingWindowWaitsForTheNextRealEvent(t *testing.T) {
+	c := static("EVENT_FLOW", 3600, 300, "AT_LEAST_ONCE")
+	c.NRQL.Query = "SELECT count(*) FROM Log"
+	for _, slide := range []int64{0, 300} {
+		c.Signal.SlideBy = slide
+		s, err := Fetch(&fakeNRDB{events: map[string][]int64{"": {2000, 2001, 2002, 5000}}}, c, time.Unix(0, 0), time.Unix(14400, 0))
+		require.NoError(t, err)
+		r := Replay(c, s, 14400)
+		require.NotEmpty(t, r.Incidents)
+		assert.Equal(t, int64(5000), r.Incidents[0].Opened, "slide %d", slide)
+	}
+}
+
+func TestThinKeepsWhatMatters(t *testing.T) {
+	ch := Change{Since: time.Unix(0, 0), Until: time.Unix(30*86400, 0)}
+	drawn := func(operator string, limit float64, values ...float64) (out []float64) {
+		for _, w := range thin(at(60, values...), ch, operators[operator], limit) {
+			out = append(out, w.Value)
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []float64{1, 90}, drawn("ABOVE", 50, 5, 90, 1, 6))
+	assert.ElementsMatch(t, []float64{1, 9}, drawn("BELOW", 2, 5, 9, 1, 6))
+	assert.ElementsMatch(t, []float64{1, 5, 9}, drawn("EQUALS", 5, 1, 5, 9, 5))
+	assert.Equal(t, []float64{5}, drawn("EQUALS", 5, 5))
+}

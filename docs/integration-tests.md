@@ -84,7 +84,7 @@ New Relic opened (`SELECT * FROM NrAiIncident`) where you can.
 |------|---------|----------|------|
 | Changed threshold, faceted query | `nrq alerts compare old.json new.json` | One row; counts for both versions and only-old or only-new opens | [ ] |
 | Whole window against a sliding one (`slideBy`) | `nrq alerts compare old.json new.json` | Both versions replayed, same SINCE and UNTIL | [ ] |
-| Query with `//` and `--` comments | `nrq alerts compare old.json new.json` | FIRST DATA is filled in | [ ] |
+| Query with `//` and `--` comments, and a changed threshold | `nrq alerts compare old.json new.json` | FIRST DATA is filled in | [ ] |
 | `BASELINE` condition | `nrq alerts compare old.json new.json` | `Not replayed:` with the reason | [ ] |
 | Card | `nrq alerts compare old.json new.json --svg card.svg` | The image opens in a browser and matches the row | [ ] |
 | Same file twice | `nrq alerts compare old.json old.json` | `No condition changed what it does` | [ ] |

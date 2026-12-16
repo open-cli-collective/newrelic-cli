@@ -1196,6 +1196,7 @@ func main() {
 | `GetLogParsingRule(id)` | Get parsing rule by ID |
 | `UpdateLogParsingRule(id, update)` | Update parsing rule |
 | `QueryNRQL(query)` | Execute NRQL query |
+| `QueryLongNRQL(query)` | Execute NRQL query with NerdGraph's longest time limit |
 | `NerdGraphQuery(query, vars)` | Execute GraphQL query |
 | `ListSyntheticMonitors()` | List synthetic monitors |
 | `GetSyntheticMonitor(id)` | Get monitor details |

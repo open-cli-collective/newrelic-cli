@@ -254,10 +254,11 @@ func (c *card) labels(ch Change, name string, v Version, y float64) {
 	}
 }
 
-// thin keeps the lowest and highest value for each pixel column, so a long series stays small.
+// thin keeps the lowest and highest value for each pixel column, so a long series stays small. It also
+// keeps a value that breaks the limit when neither of those does, as with EQUALS.
 func thin(ws []Window, ch Change, breaks func(a, b float64) bool, limit float64) []Window {
 	var out []Window
-	type pick struct{ lo, hi int }
+	type pick struct{ lo, hi, hit int }
 	columns := map[int]*pick{}
 	var order []int
 	for i, w := range ws {
@@ -267,9 +268,12 @@ func thin(ws []Window, ch Change, breaks func(a, b float64) bool, limit float64)
 		x := int(ch.x((w.Start+w.End)/2)) / 2
 		p := columns[x]
 		if p == nil {
-			columns[x] = &pick{i, i}
+			p = &pick{i, i, -1}
+			columns[x] = p
 			order = append(order, x)
-			continue
+		}
+		if p.hit < 0 && breaks(w.Value, limit) {
+			p.hit = i
 		}
 		if w.Value < ws[p.lo].Value {
 			p.lo = i
@@ -283,6 +287,9 @@ func thin(ws []Window, ch Change, breaks func(a, b float64) bool, limit float64)
 		out = append(out, ws[p.lo])
 		if p.hi != p.lo {
 			out = append(out, ws[p.hi])
+		}
+		if p.hit >= 0 && !breaks(ws[p.lo].Value, limit) && !breaks(ws[p.hi].Value, limit) {
+			out = append(out, ws[p.hit])
 		}
 	}
 	sort.SliceStable(out, func(a, b int) bool { return !breaks(out[a].Value, limit) && breaks(out[b].Value, limit) })

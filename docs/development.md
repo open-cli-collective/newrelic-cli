@@ -115,12 +115,23 @@ Local convenience copy, if present: `../cli-common/docs/scriptability.md`
 - `NEWRELIC_CLI_KEYRING_PASSPHRASE` - file-backend passphrase for headless use.
 - `NEWRELIC_CLI_NO_AS_CODE_NOTICE` - `1`/`true` hides the stderr note printed
   before writes to resources commonly managed as code (`internal/ascode`).
+- `STATUS_FEED_DIR`, `STATUS_FEED_PARENT` - set by a host that shows progress;
+  see Status Feed.
+
+## Status Feed
+
+A command that loops over many network calls reports its progress with
+`github.com/piekstra/status-feed`, which writes nothing unless `STATUS_FEED_DIR`
+is set. `nrq alerts compare` does. Messages give counts, never condition names,
+signal names or queries, and `End` carries `exitcode.FromError`, the code the
+process returns.
 
 ## Alert Replay
 
 `nrq alerts compare` runs `internal/alertreplay`: `Fetch` reads each aggregation
-window (value, event count, first and last event time) with one NRQL query per
-366 windows, `Replay` applies the condition to those windows without any API
+window (value, event count, first and last event time) with one NRQL query for
+as many windows as fit in New Relic's 366-bucket limit (`windowsPerQuery`, fewer
+for sliding windows), `Replay` applies the condition to those windows without any API
 call, `Compare` pairs incidents across the two versions, and `Card` draws them
 as SVG, so drawing needs no browser.
 
@@ -138,14 +149,13 @@ also how to check a change to `Replay`:
 - A lost signal that closes an incident does so `expirationDuration` after the
   last event.
 
-The last check replayed each condition behind 30 days of threshold incidents and
-matched by condition and breach time, within two windows. 275 of 290 incidents
-of standing conditions matched. Known causes of the rest: event types whose data
-had already expired, an incident that began before the replayed period, one
-closed by hand, and one recorded twice; one had no explanation. Conditions
-created or edited while already breaching match far less (35 of 49), because a
-replay does not know when a condition existed. Expect a correct change to
-`Replay` to score at least this well.
+A one-time check replayed each condition behind 30 days of threshold incidents
+and matched by condition and breach time. 275 of 290 incidents of standing
+conditions matched; nearly all the rest had expired data or began before the
+replayed period. Conditions created or edited while already breaching matched
+less (35 of 49), because a replay does not know when a condition existed. The
+tool for that check is not in this repo, so the tests in `internal/alertreplay`
+are what a change to `Replay` must pass.
 
 Not confirmed that way: how many sliding windows make up a "for at least"
 duration. `Replay` counts one per slide.
@@ -204,6 +214,7 @@ Local convenience copy, if present: `../.github`
 ## Dependencies
 
 - `github.com/open-cli-collective/cli-common` - shared credential storage.
+- `github.com/piekstra/status-feed` - progress for long-running commands.
 - `github.com/spf13/cobra` - command framework.
 - `github.com/fatih/color` - terminal color support.
 - `github.com/stretchr/testify` - test assertions.

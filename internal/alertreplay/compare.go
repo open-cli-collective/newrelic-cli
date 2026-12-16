@@ -35,24 +35,32 @@ type Change struct {
 	Both          int
 }
 
-// Compare replays every condition that differs between two sets over [since, until).
-// step, when set, is told which changed condition is about to be read, counting from 1.
-func Compare(q Querier, before, after []Condition, since, until time.Time, step func(n, of int)) ([]Change, error) {
+// Options says what data a comparison reads.
+type Options struct {
+	Account      int
+	Since, Until time.Time
+	// Step, when set, is told which changed condition is about to be read, counting from 1.
+	Step func(n, of int)
+}
+
+// Compare replays every condition that differs between two sets over the period in o.
+func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) {
+	until := o.Until
 	pairs := slices.DeleteFunc(pair(before, after), func(p [2]*Condition) bool {
 		return p[0] != nil && p[1] != nil && sameBehavior(*p[0], *p[1])
 	})
 	var changes []Change
 	for n, p := range pairs {
-		if step != nil {
-			step(n+1, len(pairs))
+		if o.Step != nil {
+			o.Step(n+1, len(pairs))
 		}
-		c := Change{Before: Version{Condition: p[0]}, After: Version{Condition: p[1]}, Since: since, Until: until}
+		c := Change{Before: Version{Condition: p[0]}, After: Version{Condition: p[1]}, Since: o.Since, Until: until}
 		for _, v := range []*Version{&c.Before, &c.After} {
 			if v.Condition == nil {
 				continue
 			}
 			c.Name = v.Condition.Name
-			if why := v.Condition.Unsupported(); why != "" {
+			if why := v.Condition.Unsupported(o.Account); why != "" {
 				c.Skipped = why
 			}
 			longest := time.Duration(maxQueries*max(1, v.Condition.windowsPerQuery())*v.Condition.step()) * time.Second
@@ -152,6 +160,7 @@ func Differences(a, b Condition) []string {
 		out = append(out, "Query changed")
 	}
 	add("Type", a.Type, b.Type)
+	add("Account", strconv.Itoa(a.NRQL.AccountID), strconv.Itoa(b.NRQL.AccountID))
 	add("Limit", limits(a), limits(b))
 	add("Window", windowText(a.Signal), windowText(b.Signal))
 	add("Judged", judgedText(a.Signal), judgedText(b.Signal))
@@ -293,10 +302,16 @@ func (c Change) Headline() string {
 	switch {
 	case c.Skipped != "":
 		return "Not replayed: " + c.Skipped
+	case c.FirstData.IsZero() && (c.Before.reads() || c.After.reads()):
+		return "Nothing to judge: no events matched in this period"
+	case c.Before.reads() && c.After.reads() && len(c.After.Series) == 0:
+		return "The new version's query matched no events, and today's does"
+	case c.Before.reads() && c.After.reads() && len(c.Before.Series) == 0:
+		return "Today's query matched no events; the new version " + wouldHaveOpened(a)
 	case c.Before.Condition == nil:
-		return "New condition: it would have opened " + times(a)
+		return "New condition: " + wouldHaveOpened(a)
 	case c.After.Condition == nil:
-		return "Removed condition: it would have opened " + times(b)
+		return "Removed condition: " + wouldHaveOpened(b)
 	case len(c.OnlyAfter) == 0 && len(c.OnlyBefore) == 0 && a == 0 && b == 0:
 		return "Neither version would have opened"
 	case len(c.OnlyAfter) == 0 && len(c.OnlyBefore) == 0:
@@ -309,10 +324,17 @@ func (c Change) Headline() string {
 	return fmt.Sprintf("Opens %s that today's version misses, and no longer opens %s", times(len(c.OnlyAfter)), times(len(c.OnlyBefore)))
 }
 
+func (v Version) reads() bool { return v.Condition != nil && v.Condition.enabled() }
+
+func wouldHaveOpened(n int) string {
+	if n == 0 {
+		return "would not have opened"
+	}
+	return "would have opened " + times(n)
+}
+
 func times(n int) string {
 	switch n {
-	case 0:
-		return "no times"
 	case 1:
 		return "once"
 	case 2:

@@ -119,13 +119,14 @@ func windowQuery(c Condition, since, until time.Time) (string, error) {
 	}
 	limit := ""
 	if faceted {
-		limit = " LIMIT MAX"
+		limit = "LIMIT MAX "
 	}
 	slide := ""
 	if c.Signal.SlideBy > 0 {
 		slide = fmt.Sprintf(" SLIDE BY %d seconds", c.Signal.SlideBy)
 	}
-	return fmt.Sprintf("%s %s AS %s, count(*) AS %s, earliest(timestamp) AS %s, latest(timestamp) AS %s %s%s SINCE %d UNTIL %d TIMESERIES %d seconds%s",
+	// Each piece goes on its own line, so a line comment in the query cannot hide it.
+	return fmt.Sprintf("%s %s\nAS %s, count(*) AS %s, earliest(timestamp) AS %s, latest(timestamp) AS %s %s\n%sSINCE %d UNTIL %d TIMESERIES %d seconds%s",
 		q[:sel], strings.TrimSpace(q[sel:exprEnd]), colValue, colEvents, colFirst, colLast, q[end:], limit,
 		since.Unix(), until.Unix(), c.Signal.Window, slide), nil
 }

@@ -40,7 +40,7 @@ func Fetch(q Querier, c Condition, since, until time.Time) (Series, error) {
 	from := since.Unix() / step * step
 	to := until.Unix() / step * step
 	if c.windowsPerQuery() < 1 {
-		return nil, errors.New(c.Unsupported())
+		return nil, errors.New("the windows slide too finely to read")
 	}
 	span := c.windowsPerQuery() * step
 
@@ -76,6 +76,11 @@ func Fetch(q Querier, c Condition, since, until time.Time) (Series, error) {
 	series := Series{}
 	for i := range starts {
 		for _, row := range rows[i] {
+			for _, col := range []string{"beginTimeSeconds", "endTimeSeconds", colEvents} {
+				if _, ok := row[col].(float64); !ok {
+					return nil, fmt.Errorf("a window came back without %s", col)
+				}
+			}
 			w := Window{Start: whole(row["beginTimeSeconds"]), End: whole(row["endTimeSeconds"])}
 			if w.End-w.Start != c.Signal.Window || whole(row[colEvents]) == 0 {
 				continue

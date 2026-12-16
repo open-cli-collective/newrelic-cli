@@ -134,12 +134,14 @@ func TestDisabledConditionNeverOpens(t *testing.T) {
 }
 
 func TestWindowQuery(t *testing.T) {
-	tail := " SINCE 0 UNTIL 60 TIMESERIES 60 seconds"
-	extra := " AS nrq_value, count(*) AS nrq_events, earliest(timestamp) AS nrq_first, latest(timestamp) AS nrq_last "
+	tail := "\nSINCE 0 UNTIL 60 TIMESERIES 60 seconds"
+	extra := "\nAS nrq_value, count(*) AS nrq_events, earliest(timestamp) AS nrq_first, latest(timestamp) AS nrq_last "
+	limited := "\nLIMIT MAX" + strings.Replace(tail, "\n", " ", 1)
 	for query, want := range map[string]string{
+		"SELECT count(*) // n\nFROM Log -- errors only":                  "SELECT count(*) // n" + extra + "FROM Log -- errors only" + tail,
 		"SELECT count(*) FROM Log":                                       "SELECT count(*)" + extra + "FROM Log" + tail,
-		"SELECT max(a) AS 'x' FROM Log WHERE m LIKE '%, FROM %' FACET b": "SELECT max(a)" + extra + "FROM Log WHERE m LIKE '%, FROM %' FACET b LIMIT MAX" + tail,
-		"FROM Log SELECT latest(a) as 'x y' FACET b WHERE c = 1":         "FROM Log SELECT latest(a)" + extra + "FACET b WHERE c = 1 LIMIT MAX" + tail,
+		"SELECT max(a) AS 'x' FROM Log WHERE m LIKE '%, FROM %' FACET b": "SELECT max(a)" + extra + "FROM Log WHERE m LIKE '%, FROM %' FACET b" + limited,
+		"FROM Log SELECT latest(a) as 'x y' FACET b WHERE c = 1":         "FROM Log SELECT latest(a)" + extra + "FACET b WHERE c = 1" + limited,
 		"SELECT filter(count(*), WHERE a = 1) FROM Log":                  "SELECT filter(count(*), WHERE a = 1)" + extra + "FROM Log" + tail,
 	} {
 		c := static("CADENCE", 60, 60, "ALL")
@@ -154,11 +156,11 @@ func TestWindowQuery(t *testing.T) {
 	} {
 		c := static("CADENCE", 60, 60, "ALL")
 		c.NRQL.Query = query
-		assert.NotEmpty(t, c.Unsupported(), query)
+		assert.NotEmpty(t, c.Unsupported(1), query)
 	}
 	c := static("CADENCE", 60, 60, "ALL")
 	c.Type = "BASELINE"
-	assert.Contains(t, c.Unsupported(), "BASELINE")
+	assert.Contains(t, c.Unsupported(1), "BASELINE")
 }
 
 // fakeNRDB answers a window query from events, the way NRDB buckets them.
@@ -251,7 +253,7 @@ func TestCompareABurstThatOnlyTheNewVersionJudges(t *testing.T) {
 	burst := day.Add(7*time.Hour + time.Minute).Unix()
 	db := &fakeNRDB{events: map[string][]int64{"North <1>": {burst, burst + 1, burst + 2, burst + 3, burst + 4}}}
 
-	changes, err := Compare(db, before, after, day, day.Add(24*time.Hour), nil)
+	changes, err := Compare(db, before, after, Options{Since: day, Until: day.Add(24 * time.Hour)})
 	require.NoError(t, err)
 	require.Len(t, changes, 1, "a condition whose description alone changed is not replayed")
 	c := changes[0]
@@ -284,12 +286,12 @@ func TestCompareAddedRemovedAndSkipped(t *testing.T) {
 	a.Name, a.NRQL.Query = "A", "SELECT count(*) FROM Log"
 	b := a
 	b.Name, b.Type = "B", "BASELINE"
-	db := &fakeNRDB{}
-	changes, err := Compare(db, []Condition{a}, []Condition{b}, time.Unix(0, 0), time.Unix(90*86400, 0), nil)
+	db := &fakeNRDB{events: map[string][]int64{"": {89 * 86400}}}
+	changes, err := Compare(db, []Condition{a}, []Condition{b}, Options{Since: time.Unix(0, 0), Until: time.Unix(90*86400, 0)})
 	require.NoError(t, err)
 	require.Len(t, changes, 2)
 	assert.Contains(t, changes[0].Headline(), "Not replayed: BASELINE")
-	assert.Equal(t, "Removed condition: it would have opened no times", changes[1].Headline())
+	assert.Equal(t, "Removed condition: would not have opened", changes[1].Headline())
 	assert.LessOrEqual(t, db.queries, maxQueries, "a short window shortens the period")
 	assert.True(t, changes[1].Since.After(time.Unix(0, 0)))
 	assert.NotEmpty(t, Card(changes))
@@ -370,7 +372,7 @@ func TestFetchStopsAtAnErrorSplittingCannotFix(t *testing.T) {
 func TestWindowsThatSlideTooFinelyAreNotReplayed(t *testing.T) {
 	c := static("CADENCE", 6*3600, 60, "ALL")
 	c.Signal.SlideBy, c.NRQL.Query = 30, "SELECT count(*) FROM Log"
-	changes, err := Compare(&fakeNRDB{}, nil, []Condition{c}, time.Unix(0, 0), time.Unix(86400, 0), nil)
+	changes, err := Compare(&fakeNRDB{}, nil, []Condition{c}, Options{Since: time.Unix(0, 0), Until: time.Unix(86400, 0)})
 	require.NoError(t, err)
 	assert.Contains(t, changes[0].Headline(), "Not replayed")
 	_, err = Fetch(&fakeNRDB{}, c, time.Unix(0, 0), time.Unix(86400, 0))
@@ -396,6 +398,9 @@ func TestEverySettingReplayReadsCountsAsAChange(t *testing.T) {
 		"occurrences": func(c *Condition) { c.Terms[0].Occurrences = "ALL" },
 		"operator":    func(c *Condition) { c.Terms[0].Operator = "BELOW" },
 		"expiration":  func(c *Condition) { c.Expiration.Duration = 60 },
+		"account":     func(c *Condition) { c.NRQL.AccountID = 7 },
+		"eval delay":  func(c *Condition) { c.Signal.EvaluationDelay = 60 },
+		"expected":    func(c *Condition) { c.Expiration.IgnoreExpected = true },
 		"time limit":  func(c *Condition) { c.TimeLimit = 600 },
 	} {
 		c := base
@@ -426,4 +431,77 @@ func TestPair(t *testing.T) {
 	}
 	assert.Equal(t, []string{"B>B", "A>A"}, names(pair([]Condition{named("null", "A"), named("null", "B")}, []Condition{named("null", "B"), named("null", "A")})))
 	assert.Equal(t, []string{"A>renamed", "->new", "gone>-"}, names(pair([]Condition{named("1", "A"), named("2", "gone")}, []Condition{named("1", "renamed"), named("", "new")})))
+}
+
+func TestSettingsTheReplayCannotHonorAreReported(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	c.NRQL.Query, c.NRQL.AccountID = "SELECT count(*) FROM Log", 7
+	assert.Empty(t, c.Unsupported(7))
+	assert.Contains(t, c.Unsupported(8), "account 7")
+	c.Signal.EvaluationDelay = 60
+	assert.Contains(t, c.Unsupported(7), "evaluationDelay")
+}
+
+func TestMatchAndHeadline(t *testing.T) {
+	inc := func(signal, priority string, start, closed int64) Incident {
+		return Incident{Signal: signal, Priority: priority, Start: start, Opened: start + 10, Closed: closed}
+	}
+	a := inc("a", "CRITICAL", 100, 200)
+	for name, tc := range map[string]struct {
+		before, after          []Incident
+		both, oldOnly, newOnly int
+		headline               string
+	}{
+		"overlap":           {[]Incident{a}, []Incident{inc("a", "CRITICAL", 150, 300)}, 1, 0, 0, "Both versions open for the same problems"},
+		"other signal":      {[]Incident{a}, []Incident{inc("b", "CRITICAL", 100, 200)}, 0, 1, 1, "Opens once that today's version misses, and no longer opens once"},
+		"other priority":    {[]Incident{a}, []Incident{inc("a", "WARNING", 100, 200)}, 0, 1, 1, "Opens once that today's version misses, and no longer opens once"},
+		"other time":        {[]Incident{a}, []Incident{inc("a", "CRITICAL", 300, 400)}, 0, 1, 1, "Opens once that today's version misses, and no longer opens once"},
+		"still open at end": {[]Incident{inc("a", "CRITICAL", 100, 0)}, []Incident{inc("a", "CRITICAL", 800, 900)}, 1, 0, 0, "Both versions open for the same problems"},
+		"only old":          {[]Incident{a, inc("a", "CRITICAL", 500, 600)}, nil, 0, 2, 0, "Stays silent twice where today's version opens"},
+		"only new":          {nil, []Incident{a}, 0, 0, 1, "Opens once where today's version stays silent"},
+		"neither":           {nil, nil, 0, 0, 0, "Neither version would have opened"},
+	} {
+		cond, data := static("CADENCE", 60, 60, "ALL"), Series{"a": at(60, 1)}
+		c := Change{Until: time.Unix(1000, 0), FirstData: time.Unix(60, 0),
+			Before: Version{&cond, data, Result{Incidents: tc.before}}, After: Version{&cond, data, Result{Incidents: tc.after}}}
+		c.match()
+		assert.Equal(t, []int{tc.both, tc.oldOnly, tc.newOnly}, []int{c.Both, len(c.OnlyBefore), len(c.OnlyAfter)}, name)
+		assert.Equal(t, tc.headline, c.Headline(), name)
+	}
+}
+
+func TestNoDataIsNotAVerdict(t *testing.T) {
+	a := static("CADENCE", 60, 60, "ALL")
+	a.Name, a.NRQL.Query = "A", "SELECT count(*) FROM Log"
+	b := a
+	b.Signal.Delay = 60
+	changes, err := Compare(&fakeNRDB{}, []Condition{a}, []Condition{b}, Options{Since: time.Unix(0, 0), Until: time.Unix(3600, 0)})
+	require.NoError(t, err)
+	assert.Equal(t, "Nothing to judge: no events matched in this period", changes[0].Headline())
+
+	c := changes[0]
+	c.Before.Series, c.FirstData = Series{"a": at(60, 1)}, time.Unix(60, 0)
+	assert.Equal(t, "The new version's query matched no events, and today's does", c.Headline())
+}
+
+type canned []map[string]any
+
+func (c canned) QueryLongNRQL(string) (*api.NRQLResult, error) {
+	return &api.NRQLResult{Results: c}, nil
+}
+
+func TestFetchReadsTheValueWhenNewRelicDropsTheAlias(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	c.NRQL.Query = "SELECT if(count(*) > 1, 0.5, NULL) FROM Log"
+	row := func(start float64, extra string, v any) map[string]any {
+		return map[string]any{"beginTimeSeconds": start, "endTimeSeconds": start + 60, colEvents: 1.0, extra: v}
+	}
+	s, err := Fetch(canned{row(0, "result", 0.5), row(60, "other", 1.0)}, c, time.Unix(0, 0), time.Unix(120, 0))
+	require.NoError(t, err)
+	require.Len(t, s[""], 2)
+	assert.InDelta(t, 0.5, s[""][0].Value, 0)
+	assert.True(t, s[""][1].Null)
+
+	_, err = Fetch(canned{{"count": 1.0}}, c, time.Unix(0, 0), time.Unix(120, 0))
+	assert.ErrorContains(t, err, "without beginTimeSeconds")
 }

@@ -26,12 +26,12 @@ func newOptions(t *testing.T, format string) (*compareOptions, *bytes.Buffer) {
 func changes() []alertreplay.Change {
 	until := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	opened := alertreplay.Incident{Priority: "CRITICAL", Opened: until.Unix() - 600}
-	cond := &alertreplay.Condition{Name: "Declines"}
+	cond, data := &alertreplay.Condition{Name: "Declines"}, alertreplay.Series{"": {{Start: until.Unix() - 3000, End: until.Unix() - 2940}}}
 	return []alertreplay.Change{
 		{
-			Name: "Declines", Since: until.Add(-time.Hour), Until: until,
-			Before: alertreplay.Version{Condition: cond},
-			After:  alertreplay.Version{Condition: cond, Result: alertreplay.Result{Incidents: []alertreplay.Incident{opened}}}, OnlyAfter: []alertreplay.Incident{opened},
+			Name: "Declines", Since: until.Add(-time.Hour), Until: until, FirstData: until.Add(-50 * time.Minute),
+			Before: alertreplay.Version{Condition: cond, Series: data},
+			After:  alertreplay.Version{Condition: cond, Series: data, Result: alertreplay.Result{Incidents: []alertreplay.Incident{opened}}}, OnlyAfter: []alertreplay.Incident{opened},
 		},
 		{Name: "Learned", Since: until.Add(-time.Hour), Until: until, Skipped: "BASELINE conditions"},
 	}
@@ -40,8 +40,8 @@ func changes() []alertreplay.Change {
 func TestShowPlain(t *testing.T) {
 	o, out := newOptions(t, "plain")
 	require.NoError(t, o.show(changes()))
-	assert.Equal(t, "Declines\t0\t1\t0\t1\t2026-03-01 23:00:00\tOpens once where today's version stays silent\n"+
-		"Learned\t-\t-\t-\t-\t2026-03-01 23:00:00\tNot replayed: BASELINE conditions\n", out.String())
+	assert.Equal(t, "Declines\t0\t1\t0\t1\t2026-03-01 23:00:00\t2026-03-01 23:10:00\tOpens once where today's version stays silent\n"+
+		"Learned\t-\t-\t-\t-\t2026-03-01 23:00:00\t-\tNot replayed: BASELINE conditions\n", out.String())
 	assert.FileExists(t, o.svg)
 }
 

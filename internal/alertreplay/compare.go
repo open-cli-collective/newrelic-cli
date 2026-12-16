@@ -45,7 +45,6 @@ type Options struct {
 
 // Compare replays every condition that differs between two sets over the period in o.
 func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) {
-	until := o.Until
 	pairs := slices.DeleteFunc(pair(before, after), func(p [2]*Condition) bool {
 		return p[0] != nil && p[1] != nil && sameBehavior(*p[0], *p[1])
 	})
@@ -54,7 +53,9 @@ func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) 
 		if o.Step != nil {
 			o.Step(n+1, len(pairs))
 		}
-		c := Change{Before: Version{Condition: p[0]}, After: Version{Condition: p[1]}, Since: o.Since, Until: until}
+		c := Change{Before: Version{Condition: p[0]}, After: Version{Condition: p[1]}, Since: o.Since, Until: o.Until}
+		c.Until = sharedEnd(o.Until, p[0], p[1])
+		until := c.Until
 		for _, v := range []*Version{&c.Before, &c.After} {
 			if v.Condition == nil {
 				continue
@@ -84,6 +85,22 @@ func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) 
 		changes = append(changes, c)
 	}
 	return changes, nil
+}
+
+// sharedEnd moves the end of the period back to where a window of every version ends. Past that point
+// one version would have unread events, which look the same as a signal that stopped.
+func sharedEnd(until time.Time, versions ...*Condition) time.Time {
+	step := int64(1)
+	for _, c := range versions {
+		if c != nil {
+			a, b := step, c.step()
+			for b != 0 {
+				a, b = b, a%b
+			}
+			step = step / a * c.step()
+		}
+	}
+	return time.Unix(until.Unix()/step*step, 0).UTC()
 }
 
 func (v *Version) run(q Querier, since, until time.Time) error {
@@ -140,6 +157,11 @@ func sameBehavior(a, b Condition) bool {
 	behavior := func(c Condition) Condition {
 		on := c.enabled()
 		c.ID, c.Name, c.Enabled = nil, "", &on
+		if c.Signal.Method == "EVENT_TIMER" {
+			c.Signal.Delay = 0
+		} else {
+			c.Signal.Timer = 0
+		}
 		c.NRQL.Query = strings.Join(strings.Fields(c.NRQL.Query), " ")
 		return c
 	}
@@ -251,6 +273,9 @@ func Num(v float64) string {
 
 // Span formats a number of seconds for reading.
 func Span(s int64) string {
+	if s == unset {
+		return "an unset time"
+	}
 	for _, u := range []struct {
 		n    int64
 		unit string
@@ -266,9 +291,12 @@ func Span(s int64) string {
 }
 
 // match sorts the incidents into those only one version opens and those both do. Two incidents are
-// the same when they are for one signal and priority and their breaches or open times overlap.
+// the same when they are for one signal and priority and their breaches or open times overlap. When
+// the versions facet differently, no signal name is shared, so priority and time alone decide.
 func (c *Change) match() {
 	end := c.Until.Unix()
+	sameSignals := c.Before.Condition == nil || c.After.Condition == nil ||
+		facetClause(c.Before.Condition.NRQL.Query) == facetClause(c.After.Condition.NRQL.Query)
 	span := func(i Incident) (int64, int64) {
 		if i.Closed == 0 {
 			return i.Start, end
@@ -279,7 +307,7 @@ func (c *Change) match() {
 		from, to := span(i)
 		return slices.ContainsFunc(others, func(o Incident) bool {
 			a, b := span(o)
-			return o.Signal == i.Signal && o.Priority == i.Priority && a <= to && from <= b
+			return (o.Signal == i.Signal || !sameSignals) && o.Priority == i.Priority && a <= to && from <= b
 		})
 	}
 	for _, i := range c.Before.Result.Incidents {

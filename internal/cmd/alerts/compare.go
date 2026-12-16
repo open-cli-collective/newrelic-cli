@@ -3,6 +3,8 @@ package alerts
 import (
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	statusfeed "github.com/piekstra/status-feed"
@@ -34,7 +36,7 @@ matched by id, then by name, and only those whose behavior differs are replayed.
 Use an empty file (or /dev/null) for a side that does not exist.
 
 The replay reads each aggregation window's value and works out when New Relic
-would have judged it. Opening times leave out the delay before events reach New
+would have judged it. It ends at the last window both versions complete. Opening times leave out the delay before events reach New
 Relic, which can be minutes for metrics polled from a cloud provider. It does not
 cover BASELINE conditions, queries with subqueries, muting, or an event timer
 that runs out before its window ends. For sliding windows with a "for at least"
@@ -77,6 +79,10 @@ func runCompare(o *compareOptions, oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
+	return o.compare(client, before, after, since.UTC(), until.UTC())
+}
+
+func (o *compareOptions) compare(client *api.Client, before, after []alertreplay.Condition, since, until time.Time) error {
 	account, err := client.GetAccountIDInt()
 	if err != nil {
 		return err
@@ -85,7 +91,8 @@ func runCompare(o *compareOptions, oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
-	changes, err := alertreplay.Compare(client, before, after, alertreplay.Options{Account: account, Since: since.UTC(), Until: until.UTC(), Step: func(n, of int) {
+	defer endOnSignal(run)()
+	changes, err := alertreplay.Compare(client, before, after, alertreplay.Options{Account: account, Since: since, Until: until, Step: func(n, of int) {
 		_ = run.Status(statusfeed.Record{State: statusfeed.Working, Msg: fmt.Sprintf("Replaying condition %d of %d", n, of)})
 	}})
 	if err == nil {
@@ -99,6 +106,33 @@ func runCompare(o *compareOptions, oldPath, newPath string) error {
 		err = endErr
 	}
 	return err
+}
+
+// endOnSignal ends the feed as interrupted when the process is told to stop. The returned function
+// stops listening.
+func endOnSignal(run *statusfeed.Run) func() {
+	signals, done := make(chan os.Signal, 1), make(chan struct{})
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case s := <-signals:
+			os.Exit(endInterrupted(run, s))
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(signals)
+		close(done)
+	}
+}
+
+func endInterrupted(run *statusfeed.Run, s os.Signal) int {
+	code := 128 + int(syscall.SIGINT)
+	if s == syscall.SIGTERM {
+		code = 128 + int(syscall.SIGTERM)
+	}
+	_ = run.End(statusfeed.End{Exit: code, State: statusfeed.Idle, Msg: "Interrupted"})
+	return code
 }
 
 func (o *compareOptions) show(changes []alertreplay.Change) error {

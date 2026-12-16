@@ -3,6 +3,7 @@ package alertreplay
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,6 +71,27 @@ func words(q string) []word {
 
 func isWord(c byte) bool {
 	return c == '_' || c == '.' || c == ':' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// facetClause returns a query's FACET clause with its spacing normalized, or "".
+func facetClause(q string) string {
+	start, end := -1, len(q)
+	for _, w := range words(q) {
+		if w.depth > 0 {
+			continue
+		}
+		if start >= 0 && slices.Contains([]string{"SELECT", "FROM", "WHERE", "WITH", "EXTRAPOLATE"}, w.text) {
+			end = w.start
+			break
+		}
+		if w.text == "FACET" {
+			start = w.end
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	return strings.Join(strings.Fields(q[start:end]), " ")
 }
 
 // windowQuery rewrites a condition's query to return, for each window, the value the condition

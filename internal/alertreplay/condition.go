@@ -56,6 +56,20 @@ type Expiration struct {
 	IgnoreExpected bool `json:"ignoreOnExpectedTermination"`
 }
 
+// unset marks a number the file leaves out, where 0 would mean something else.
+const unset = -1
+
+// UnmarshalJSON keeps an omitted delay or timer distinct from 0.
+func (c *Condition) UnmarshalJSON(data []byte) error {
+	type plain Condition
+	p := plain{Signal: Signal{Delay: unset, Timer: unset}}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*c = Condition(p)
+	return nil
+}
+
 const defaultTimeLimit = 3 * 24 * 3600
 
 // Load reads a policy file with a "conditions" array, or a file that holds one condition.
@@ -138,7 +152,27 @@ func (c Condition) Unsupported(account int) string {
 	if c.windowsPerQuery() < 1 {
 		return "its windows slide too finely to read"
 	}
+	switch c.Signal.Method {
+	case "EVENT_TIMER":
+		if c.Signal.Timer == unset {
+			return "aggregationTimer is not set"
+		}
+	case "EVENT_FLOW", "CADENCE":
+		if c.Signal.Delay == unset {
+			return "aggregationDelay is not set"
+		}
+	default:
+		return "unknown aggregationMethod " + c.Signal.Method
+	}
+	switch c.Signal.Fill {
+	case "", "NONE", "STATIC", "LAST_VALUE":
+	default:
+		return "unknown fillOption " + c.Signal.Fill
+	}
 	for _, t := range c.Terms {
+		if t.Occurrences != "ALL" && t.Occurrences != "AT_LEAST_ONCE" {
+			return fmt.Sprintf("thresholdOccurrences is %q, not ALL or AT_LEAST_ONCE", t.Occurrences)
+		}
 		if _, ok := operators[t.Operator]; !ok {
 			return "unknown operator " + t.Operator
 		}

@@ -120,11 +120,17 @@ Local convenience copy, if present: `../cli-common/docs/scriptability.md`
 
 ## Status Feed
 
-A command that loops over many network calls reports its progress with
-`github.com/piekstra/status-feed`, which writes nothing unless `STATUS_FEED_DIR`
-is set. `nrq alerts compare` does. Messages give counts, never condition names,
-signal names or queries, and `End` carries `exitcode.FromError`, the code the
-process returns.
+`nrq alerts compare` writes a status feed with
+`github.com/piekstra/status-feed`. Its messages give counts only, never
+condition names, signal names or queries, and `End` carries
+`exitcode.FromError`, the code the process returns.
+
+Shared status feed policy (§5.1):
+
+```md
+Source of truth: https://github.com/open-cli-collective/cli-common/blob/main/docs/output-and-rendering.md
+Local convenience copy, if present: `../cli-common/docs/output-and-rendering.md`
+```
 
 ## Alert Replay
 
@@ -151,8 +157,9 @@ also how to check a change to `Replay`:
 
 A one-time check replayed each condition behind 30 days of threshold incidents
 and matched by condition and breach time. 275 of 290 incidents of standing
-conditions matched; nearly all the rest had expired data or began before the
-replayed period. Conditions created or edited while already breaching matched
+conditions matched. Of the other 15, 11 had expired data or began before the
+replayed period, 3 were a manual close, a double record and a pairing mistake in
+the check, and 1 is unexplained. Conditions created or edited while already breaching matched
 less (35 of 49), because a replay does not know when a condition existed. The
 tool for that check is not in this repo, so the tests in `internal/alertreplay`
 are what a change to `Replay` must pass.

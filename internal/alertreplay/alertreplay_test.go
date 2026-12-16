@@ -505,3 +505,87 @@ func TestFetchReadsTheValueWhenNewRelicDropsTheAlias(t *testing.T) {
 	_, err = Fetch(canned{{"count": 1.0}}, c, time.Unix(0, 0), time.Unix(120, 0))
 	assert.ErrorContains(t, err, "without beginTimeSeconds")
 }
+
+func TestForAtLeastCountsOneWindowPerSlide(t *testing.T) {
+	c := static("CADENCE", 3600, 3600, "ALL")
+	c.Signal.SlideBy = 300
+	slides := func(bad, good int) (ws []Window) {
+		for i := range int64(bad + good) {
+			w := Window{Start: i * 300, End: i*300 + 3600, First: i*300 + 1, Last: i*300 + 3599}
+			if i < int64(bad) {
+				w.Value = 5
+			}
+			ws = append(ws, w)
+		}
+		return ws
+	}
+	assert.Empty(t, replay(c, slides(11, 12), 100000).Incidents)
+	r := replay(c, slides(12, 11), 100000)
+	require.Len(t, r.Incidents, 1)
+	assert.Zero(t, r.Incidents[0].Closed, "recovery takes the same count")
+	assert.NotZero(t, replay(c, slides(12, 12), 100000).Incidents[0].Closed)
+}
+
+func TestSettingsWithNoClearMeaningAreNotReplayed(t *testing.T) {
+	for want, text := range map[string]string{
+		"aggregationDelay":     `{"signal":{"aggregationMethod":"CADENCE"}}`,
+		"aggregationTimer":     `{"signal":{"aggregationMethod":"EVENT_TIMER","aggregationDelay":60}}`,
+		"aggregationMethod":    `{"signal":{"aggregationMethod":"EVENT_TIMR","aggregationDelay":60}}`,
+		"fillOption":           `{"signal":{"aggregationDelay":60,"fillOption":"ZERO"}}`,
+		"thresholdOccurrences": `{"signal":{"aggregationDelay":60},"terms":[{"operator":"ABOVE"}]}`,
+		"":                     `{"signal":{"aggregationDelay":0,"aggregationTimer":null},"terms":[{"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`,
+	} {
+		var c Condition
+		require.NoError(t, json.Unmarshal([]byte(text), &c))
+		c.NRQL.Query = "SELECT count(*) FROM Log"
+		c.setDefaults()
+		if want == "" {
+			assert.Empty(t, c.Unsupported(1))
+		} else {
+			assert.Contains(t, c.Unsupported(1), want)
+		}
+	}
+}
+
+func TestADifferentFacetPairsByTime(t *testing.T) {
+	a := static("CADENCE", 60, 60, "ALL")
+	a.Name, a.NRQL.Query = "A", "SELECT count(*) FROM Log WHERE x = 'FACET y'"
+	b := a
+	b.NRQL.Query += " FACET host"
+	i := Incident{Priority: "CRITICAL", Start: 60, Opened: 180, Closed: 240}
+	j := i
+	j.Signal = "web-1"
+	c := Change{Before: Version{Condition: &a, Result: Result{Incidents: []Incident{i}}}, After: Version{Condition: &b, Result: Result{Incidents: []Incident{j}}}}
+	c.match()
+	assert.Equal(t, 1, c.Both)
+	assert.Empty(t, c.OnlyBefore)
+	assert.Equal(t, "host, b", facetClause("SELECT count(*) FROM Log FACET host,  b WHERE c = 1"))
+}
+
+func TestAPeriodThatEndsInsideAWindow(t *testing.T) {
+	flow := static("EVENT_FLOW", 3600, 3600, "ALL")
+	flow.Name, flow.NRQL.Query = "A", "SELECT count(*) FROM Log"
+	other := flow
+	other.Signal.Delay = 60
+	compare := func(a, b Condition, events []int64, until int64) Change {
+		changes, err := Compare(&fakeNRDB{events: map[string][]int64{"": events}}, []Condition{a}, []Condition{b}, Options{Since: time.Unix(0, 0), Until: time.Unix(until, 0)})
+		require.NoError(t, err)
+		return changes[0]
+	}
+	c := compare(flow, other, []int64{10, 20, 30, 4200, 5000, 6000}, 6600)
+	assert.Equal(t, int64(3600), c.Until.Unix())
+	assert.Empty(t, c.Before.Result.Missed)
+	assert.Len(t, compare(flow, other, []int64{10, 20, 30, 4200, 5000, 6000}, 7200).Before.Result.Incidents, 1)
+
+	flow.Terms[0].Threshold, other.Terms = 1e6, flow.Terms
+	flow.Expiration = Expiration{Duration: 900, Open: true}
+	var steady []int64
+	for e := int64(0); e < 7200; e += 60 {
+		steady = append(steady, e)
+	}
+	assert.Empty(t, compare(flow, other, steady, 6600).Before.Result.Incidents)
+
+	fast := other
+	fast.Signal.Window = 480
+	assert.Equal(t, int64(7200), sharedEnd(time.Unix(14000, 0), &flow, &fast).Unix())
+}

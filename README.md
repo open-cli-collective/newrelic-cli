@@ -404,6 +404,32 @@ nrq alerts policies get 12345
 
 ---
 
+### alerts compare
+
+Replay two versions of NRQL alert conditions over past data to see when each
+would have opened. Nothing in New Relic changes. Requires a configured account
+ID.
+
+```bash
+nrq alerts compare old.json new.json
+nrq alerts compare old.json new.json --since "7 days ago" --svg card.svg
+```
+
+Each file holds a policy with a `conditions` array, or one condition, using
+NerdGraph's field names. `--svg` also draws when each version opens, for up
+to 6 signals per condition. With only one signal to draw, it also shows that
+signal's values against the limit. `nrq alerts compare --help`
+lists the main limits, and a
+condition that cannot be replayed shows `Not replayed:` with the reason.
+
+**Table Output:**
+```
+CONDITION                    OLD OPENS  NEW OPENS  ONLY OLD  ONLY NEW  SINCE                 UNTIL                 FIRST DATA            RESULT
+Payment declines (per store) 0          1          0         1         2026-03-02T00:00:00Z  2026-03-03T00:00:00Z  2026-03-02T07:00:00Z  Opens once where today's version stays silent
+```
+
+---
+
 ### dashboards
 
 Manage dashboards.
@@ -1170,6 +1196,7 @@ func main() {
 | `GetLogParsingRule(id)` | Get parsing rule by ID |
 | `UpdateLogParsingRule(id, update)` | Update parsing rule |
 | `QueryNRQL(query)` | Execute NRQL query |
+| `QueryLongNRQL(query)` | Execute NRQL query with NerdGraph's longest time limit |
 | `NerdGraphQuery(query, vars)` | Execute GraphQL query |
 | `ListSyntheticMonitors()` | List synthetic monitors |
 | `GetSyntheticMonitor(id)` | Get monitor details |

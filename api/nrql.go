@@ -12,10 +12,15 @@ func (c *Client) QueryNRQL(nrql string) (*NRQLResult, error) {
 
 // QueryLongNRQL executes an NRQL query with the longest time limit NerdGraph allows.
 func (c *Client) QueryLongNRQL(nrql string) (*NRQLResult, error) {
+	return c.forLongQuery().queryNRQL(nrql, maxNRQLSeconds)
+}
+
+// forLongQuery returns a copy of the client that waits longer than NerdGraph does.
+func (c *Client) forLongQuery() *Client {
 	long, http := *c, *c.HTTPClient
 	http.Timeout = max(http.Timeout, (maxNRQLSeconds+10)*time.Second)
 	long.HTTPClient = &http
-	return long.queryNRQL(nrql, maxNRQLSeconds)
+	return &long
 }
 
 func (c *Client) queryNRQL(nrql string, timeout any) (*NRQLResult, error) {

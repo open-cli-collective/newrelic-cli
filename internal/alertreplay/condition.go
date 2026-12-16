@@ -88,6 +88,9 @@ func Load(path string) ([]Condition, error) {
 }
 
 func (c *Condition) setDefaults() {
+	if c.Type == "" {
+		c.Type = "STATIC"
+	}
 	if c.Signal.Window == 0 {
 		c.Signal.Window = 60
 	}
@@ -108,10 +111,19 @@ func (c Condition) step() int64 {
 	return c.Signal.Window
 }
 
+// windowsPerQuery is how many windows one query can return in full. A sliding query also returns
+// the slides of its last window.
+func (c Condition) windowsPerQuery() int64 {
+	return maxBuckets - c.Signal.Window/c.step()
+}
+
 // Unsupported says why a condition cannot be replayed, or returns "".
 func (c Condition) Unsupported() string {
-	if c.Type != "" && c.Type != "STATIC" {
+	if c.Type != "STATIC" {
 		return c.Type + " conditions compare against a model New Relic does not expose"
+	}
+	if c.windowsPerQuery() < 1 {
+		return "its windows slide too finely to read"
 	}
 	for _, t := range c.Terms {
 		if _, ok := operators[t.Operator]; !ok {

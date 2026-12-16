@@ -1,13 +1,16 @@
 package alertreplay
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,7 +185,7 @@ func (f *fakeNRDB) QueryLongNRQL(q string) (*api.NRQLResult, error) {
 		step = window
 	}
 	if f.maxSpan > 0 && until-since > f.maxSpan {
-		return nil, errors.New("query timed out")
+		return nil, &api.GraphQLError{Message: "query timed out", Errors: []api.NerdGraphError{{Extensions: map[string]any{"errorClass": "TIMEOUT"}}}}
 	}
 	out := &api.NRQLResult{}
 	for facet, events := range f.events {
@@ -248,7 +251,7 @@ func TestCompareABurstThatOnlyTheNewVersionJudges(t *testing.T) {
 	burst := day.Add(7*time.Hour + time.Minute).Unix()
 	db := &fakeNRDB{events: map[string][]int64{"North <1>": {burst, burst + 1, burst + 2, burst + 3, burst + 4}}}
 
-	changes, err := Compare(db, before, after, day, day.Add(24*time.Hour))
+	changes, err := Compare(db, before, after, day, day.Add(24*time.Hour), nil)
 	require.NoError(t, err)
 	require.Len(t, changes, 1, "a condition whose description alone changed is not replayed")
 	c := changes[0]
@@ -282,7 +285,7 @@ func TestCompareAddedRemovedAndSkipped(t *testing.T) {
 	b := a
 	b.Name, b.Type = "B", "BASELINE"
 	db := &fakeNRDB{}
-	changes, err := Compare(db, []Condition{a}, []Condition{b}, time.Unix(0, 0), time.Unix(90*86400, 0))
+	changes, err := Compare(db, []Condition{a}, []Condition{b}, time.Unix(0, 0), time.Unix(90*86400, 0), nil)
 	require.NoError(t, err)
 	require.Len(t, changes, 2)
 	assert.Contains(t, changes[0].Headline(), "Not replayed: BASELINE")
@@ -298,4 +301,129 @@ func TestLoad(t *testing.T) {
 	assert.Empty(t, none)
 	_, err = Load("alertreplay_test.go")
 	assert.Error(t, err)
+}
+
+func TestABreachStillWaitingToBeJudgedIsNotMissed(t *testing.T) {
+	for _, method := range []string{"CADENCE", "EVENT_TIMER", "EVENT_FLOW"} {
+		r := replay(static(method, 60, 60, "ALL"), at(60, 0, 5), 121)
+		assert.Empty(t, r.Incidents, method)
+		assert.Empty(t, r.Missed, method)
+	}
+	assert.Len(t, replay(static("EVENT_FLOW", 60, 60, "ALL"), at(60, 0, 5), 240).Missed, 1)
+}
+
+func TestTimeLimitClosesAfterTheDataStops(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	month := int64(30 * 86400)
+	r := replay(c, at(60, 5), month)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(60+defaultTimeLimit), r.Incidents[0].Closed)
+
+	c.Expiration = Expiration{Duration: 600, Open: true}
+	r = replay(c, at(60, 0), month)
+	require.Len(t, r.Incidents, 1)
+	assert.Equal(t, int64(659+defaultTimeLimit), r.Incidents[0].Closed)
+}
+
+func TestReopeningNeedsTheWholeDurationAgain(t *testing.T) {
+	c := static("CADENCE", 60, 300, "ALL")
+	c.TimeLimit = 600
+	values := make([]float64, 25)
+	for i := range values {
+		values[i] = 5
+	}
+	r := replay(c, at(60, values...), 25*60+120)
+	require.Len(t, r.Incidents, 2)
+	assert.Equal(t, int64(900), r.Incidents[0].Closed)
+	assert.Equal(t, int64(1200), r.Incidents[1].Reached)
+}
+
+func TestFetchAlignsWindows(t *testing.T) {
+	for _, slide := range []int64{0, 300} {
+		c := static("CADENCE", 3600, 3600, "ALL")
+		c.Signal.SlideBy, c.NRQL.Query = slide, "SELECT count(*) FROM Log"
+		s, err := Fetch(&fakeNRDB{events: map[string][]int64{"a": {10000, 20000}}}, c, time.Unix(1234, 0), time.Unix(40007, 0))
+		require.NoError(t, err)
+		require.NotEmpty(t, s["a"])
+		for _, w := range s["a"] {
+			assert.Zero(t, w.Start%c.step())
+		}
+	}
+}
+
+type failing struct{ calls atomic.Int64 }
+
+func (f *failing) QueryLongNRQL(string) (*api.NRQLResult, error) {
+	f.calls.Add(1)
+	return nil, api.ErrUnauthorized
+}
+
+func TestFetchStopsAtAnErrorSplittingCannotFix(t *testing.T) {
+	c := static("CADENCE", 60, 60, "ALL")
+	c.NRQL.Query = "SELECT count(*) FROM Log"
+	f := &failing{}
+	_, err := Fetch(f, c, time.Unix(0, 0), time.Unix(30*86400, 0))
+	require.ErrorIs(t, err, api.ErrUnauthorized)
+	assert.LessOrEqual(t, f.calls.Load(), int64(parallel))
+}
+
+func TestWindowsThatSlideTooFinelyAreNotReplayed(t *testing.T) {
+	c := static("CADENCE", 6*3600, 60, "ALL")
+	c.Signal.SlideBy, c.NRQL.Query = 30, "SELECT count(*) FROM Log"
+	changes, err := Compare(&fakeNRDB{}, nil, []Condition{c}, time.Unix(0, 0), time.Unix(86400, 0), nil)
+	require.NoError(t, err)
+	assert.Contains(t, changes[0].Headline(), "Not replayed")
+	_, err = Fetch(&fakeNRDB{}, c, time.Unix(0, 0), time.Unix(86400, 0))
+	assert.Error(t, err)
+}
+
+func TestEverySettingReplayReadsCountsAsAChange(t *testing.T) {
+	base := static("EVENT_FLOW", 60, 60, "AT_LEAST_ONCE")
+	base.NRQL.Query = "SELECT count(*) FROM Log"
+	off, zero := false, 0.0
+	for name, change := range map[string]func(*Condition){
+		"enabled":     func(c *Condition) { c.Enabled = &off },
+		"type":        func(c *Condition) { c.Type = "BASELINE" },
+		"query":       func(c *Condition) { c.NRQL.Query += " WHERE a = 1" },
+		"method":      func(c *Condition) { c.Signal.Method = "CADENCE" },
+		"window":      func(c *Condition) { c.Signal.Window = 120 },
+		"delay":       func(c *Condition) { c.Signal.Delay = 60 },
+		"slide":       func(c *Condition) { c.Signal.SlideBy = 30 },
+		"fill":        func(c *Condition) { c.Signal.Fill = "STATIC" },
+		"fill value":  func(c *Condition) { c.Signal.FillValue = &zero },
+		"threshold":   func(c *Condition) { c.Terms[0].Threshold = 2.0000001 },
+		"duration":    func(c *Condition) { c.Terms[0].Duration = 180 },
+		"occurrences": func(c *Condition) { c.Terms[0].Occurrences = "ALL" },
+		"operator":    func(c *Condition) { c.Terms[0].Operator = "BELOW" },
+		"expiration":  func(c *Condition) { c.Expiration.Duration = 60 },
+		"time limit":  func(c *Condition) { c.TimeLimit = 600 },
+	} {
+		c := base
+		c.Terms = slices.Clone(base.Terms)
+		change(&c)
+		assert.False(t, sameBehavior(base, c), name)
+		assert.NotEmpty(t, Differences(base, c), name)
+	}
+	renamed := base
+	renamed.Name, renamed.Type, renamed.NRQL.Query = "new name", "STATIC", "SELECT  count(*)\nFROM Log"
+	assert.True(t, sameBehavior(base, renamed))
+	assert.Empty(t, Differences(base, renamed))
+}
+
+func TestPair(t *testing.T) {
+	named := func(id, name string) Condition { return Condition{ID: json.RawMessage(id), Name: name} }
+	names := func(ps [][2]*Condition) (out []string) {
+		for _, p := range ps {
+			s := []string{"-", "-"}
+			for i, c := range p {
+				if c != nil {
+					s[i] = c.Name
+				}
+			}
+			out = append(out, strings.Join(s, ">"))
+		}
+		return out
+	}
+	assert.Equal(t, []string{"B>B", "A>A"}, names(pair([]Condition{named("null", "A"), named("null", "B")}, []Condition{named("null", "B"), named("null", "A")})))
+	assert.Equal(t, []string{"A>renamed", "->new", "gone>-"}, names(pair([]Condition{named("1", "A"), named("2", "gone")}, []Condition{named("1", "renamed"), named("", "new")})))
 }

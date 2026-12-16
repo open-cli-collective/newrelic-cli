@@ -134,9 +134,18 @@ also how to check a change to `Replay`:
   facet does not close the window.
 - `violationTimeLimitSeconds` counts from the end of the window that completed
   the threshold, not from when the incident was recorded. A signal that is still
-  breaching opens again in the next window.
+  breaching opens again once it completes the whole threshold duration again.
 - A lost signal that closes an incident does so `expirationDuration` after the
   last event.
+
+The last check replayed each condition behind 30 days of threshold incidents and
+matched by condition and breach time, within two windows. 275 of 290 incidents
+of standing conditions matched. Known causes of the rest: event types whose data
+had already expired, an incident that began before the replayed period, one
+closed by hand, and one recorded twice; one had no explanation. Conditions
+created or edited while already breaching match far less (35 of 49), because a
+replay does not know when a condition existed. Expect a correct change to
+`Replay` to score at least this well.
 
 Not confirmed that way: how many sliding windows make up a "for at least"
 duration. `Replay` counts one per slide.

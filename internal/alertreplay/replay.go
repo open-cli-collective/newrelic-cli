@@ -41,10 +41,12 @@ var operators = map[string]func(a, b float64) bool{
 	"NOT_EQUALS":      func(a, b float64) bool { return a != b },
 }
 
-// judged is a window with the time New Relic evaluates it; at is 0 when it never does.
+// judged is a window with the time New Relic evaluates it. at is 0 when that has not happened by
+// the end of the period, and never is true when only a later event could still make it happen.
 type judged struct {
 	Window
-	at int64
+	at    int64
+	never bool
 }
 
 // Replay runs a condition over its windows. until is the end of the period.
@@ -84,6 +86,7 @@ func judge(c Condition, ws []Window, until int64) []judged {
 			at = w.Last + c.Signal.Timer
 		default:
 			at = firstEventFrom(ws[i:], w.End+c.Signal.Delay)
+			out[i].never = at == 0 && w.End+c.Signal.Delay <= until
 		}
 		if at == 0 || at > until {
 			continue
@@ -151,7 +154,7 @@ func replayTerm(c Condition, t Term, name string, ws []judged, until int64, r *R
 		}
 		if open != nil && i > 0 && c.Expiration.Close && c.Expiration.Duration > 0 {
 			if lost := max(ws[i-1].Last+c.Expiration.Duration, open.Opened); lost < w.First {
-				open.Closed = lost
+				open.Closed = min(lost, open.Reached+c.TimeLimit)
 				r.Incidents = append(r.Incidents, *open)
 				open, bad = nil, 0
 			}
@@ -184,15 +187,21 @@ func replayTerm(c Condition, t Term, name string, ws []judged, until int64, r *R
 			continue
 		}
 		if w.at == 0 {
-			r.Missed = append(r.Missed, Missed{name, t.Priority, value, badStart, w.End})
+			if w.never {
+				r.Missed = append(r.Missed, Missed{name, t.Priority, value, badStart, w.End})
+			}
 			bad = 0
 			continue
 		}
 		open = &Incident{Signal: name, Priority: t.Priority, Value: w.Value, Start: badStart, Reached: w.End, Opened: w.at}
 	}
 	if open != nil {
-		if n := len(ws); c.Expiration.Close && c.Expiration.Duration > 0 && ws[n-1].Last+c.Expiration.Duration < until {
-			open.Closed = max(ws[n-1].Last+c.Expiration.Duration, open.Opened)
+		end := open.Reached + c.TimeLimit
+		if c.Expiration.Close && c.Expiration.Duration > 0 {
+			end = min(end, max(ws[len(ws)-1].Last+c.Expiration.Duration, open.Opened))
+		}
+		if end < until {
+			open.Closed = end
 		}
 		r.Incidents = append(r.Incidents, *open)
 	}
@@ -209,8 +218,8 @@ func replayLoss(c Condition, name string, ws []Window, until int64, r *Result) {
 		}
 		if lost := w.Last + c.Expiration.Duration; lost < next {
 			inc := Incident{Signal: name, Priority: "CRITICAL", Start: w.Last, Reached: lost, Opened: lost, Lost: true}
-			if i+1 < len(ws) {
-				inc.Closed = next
+			if end := min(next, lost+c.TimeLimit); end < until {
+				inc.Closed = end
 			}
 			r.Incidents = append(r.Incidents, inc)
 		}

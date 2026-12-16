@@ -34,6 +34,10 @@ func (c *card) text(x, y float64, class, anchor, s string) {
 // Card draws the changes as one SVG image.
 func Card(changes []Change) string {
 	c := &card{y: 14}
+	if len(changes) == 0 {
+		c.y += 26
+		c.text(24, c.y, "h", "start", "No condition changed what it does")
+	}
 	for i, ch := range changes {
 		if i > 0 {
 			c.y += 18

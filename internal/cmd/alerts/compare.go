@@ -5,11 +5,14 @@ import (
 	"os"
 	"time"
 
+	statusfeed "github.com/piekstra/status-feed"
 	"github.com/spf13/cobra"
 
 	"github.com/open-cli-collective/newrelic-cli/api"
 	"github.com/open-cli-collective/newrelic-cli/internal/alertreplay"
 	"github.com/open-cli-collective/newrelic-cli/internal/cmd/root"
+	"github.com/open-cli-collective/newrelic-cli/internal/exitcode"
+	"github.com/open-cli-collective/newrelic-cli/internal/version"
 )
 
 type compareOptions struct {
@@ -74,18 +77,31 @@ func runCompare(o *compareOptions, oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
-	changes, err := alertreplay.Compare(client, before, after, since.UTC(), until.UTC())
+	run, err := statusfeed.Start(statusfeed.Options{App: "nrq", Version: version.Version, Title: "replay alert conditions"})
 	if err != nil {
 		return err
 	}
-	return o.show(changes)
+	changes, err := alertreplay.Compare(client, before, after, since.UTC(), until.UTC(), func(n, of int) {
+		_ = run.Status(statusfeed.Record{State: statusfeed.Working, Msg: fmt.Sprintf("Replaying condition %d of %d", n, of)})
+	})
+	if err == nil {
+		err = o.show(changes)
+	}
+	end := statusfeed.End{State: statusfeed.Done, Msg: fmt.Sprintf("Replayed %d changed conditions", len(changes))}
+	if err != nil {
+		end = statusfeed.End{Exit: exitcode.GeneralError, State: statusfeed.Error, Msg: "The replay failed"}
+	}
+	if endErr := run.End(end); err == nil {
+		err = endErr
+	}
+	return err
 }
 
 func (o *compareOptions) show(changes []alertreplay.Change) error {
 	v := o.View()
 	if len(changes) == 0 {
-		v.Success("No condition changed what it does")
-		return nil
+		v.Println("No condition changed what it does")
+		return o.draw(changes)
 	}
 	rows := make([][]string, len(changes))
 	for i, c := range changes {
@@ -103,6 +119,10 @@ func (o *compareOptions) show(changes []alertreplay.Change) error {
 	if err := v.Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE (UTC)", "RESULT"}, rows); err != nil {
 		return err
 	}
+	return o.draw(changes)
+}
+
+func (o *compareOptions) draw(changes []alertreplay.Change) error {
 	if o.svg == "" {
 		return nil
 	}

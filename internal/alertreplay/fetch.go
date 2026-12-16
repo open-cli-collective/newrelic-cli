@@ -1,10 +1,12 @@
 package alertreplay
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/open-cli-collective/newrelic-cli/api"
@@ -37,8 +39,10 @@ func Fetch(q Querier, c Condition, since, until time.Time) (Series, error) {
 	step := c.step()
 	from := since.Unix() / step * step
 	to := until.Unix() / step * step
-	overlap := c.Signal.Window / step // buckets a sliding query returns past the last one kept
-	span := (maxBuckets - overlap) * step
+	if c.windowsPerQuery() < 1 {
+		return nil, errors.New(c.Unsupported())
+	}
+	span := c.windowsPerQuery() * step
 
 	var starts []int64
 	for t := from; t < to; t += span {
@@ -48,22 +52,29 @@ func Fetch(q Querier, c Condition, since, until time.Time) (Series, error) {
 	errs := make([]error, len(starts))
 	gate := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
+	var failed atomic.Bool
 	for i, start := range starts {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			gate <- struct{}{}
 			defer func() { <-gate }()
+			if failed.Load() {
+				return
+			}
 			rows[i], errs[i] = fetchSpan(q, c, start, min(start+span, to), splits)
+			if errs[i] != nil {
+				failed.Store(true)
+			}
 		}()
 	}
 	wg.Wait()
 
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
 	series := Series{}
 	for i := range starts {
-		if errs[i] != nil {
-			return nil, errs[i]
-		}
 		for _, row := range rows[i] {
 			w := Window{Start: whole(row["beginTimeSeconds"]), End: whole(row["endTimeSeconds"])}
 			if w.End-w.Start != c.Signal.Window || whole(row[colEvents]) == 0 {
@@ -85,8 +96,8 @@ func Fetch(q Querier, c Condition, since, until time.Time) (Series, error) {
 	return series, nil
 }
 
-// fetchSpan reads the windows that start in [start, end). A query that fails, usually because the
-// span holds too much data to scan in time, is retried as two halves.
+// fetchSpan reads the windows that start in [start, end). A query that New Relic
+// cannot finish is retried as two halves.
 func fetchSpan(q Querier, c Condition, start, end int64, splitsLeft int) ([]map[string]any, error) {
 	step := c.step()
 	query, err := windowQuery(c, time.Unix(start, 0), time.Unix(end+c.Signal.Window-step, 0))
@@ -96,7 +107,7 @@ func fetchSpan(q Querier, c Condition, start, end int64, splitsLeft int) ([]map[
 	result, err := q.QueryLongNRQL(query)
 	if err != nil {
 		half := start + (end-start)/step/2*step
-		if splitsLeft == 0 || half == start {
+		if splitsLeft == 0 || half == start || !api.IsQueryTooLarge(err) {
 			return nil, err
 		}
 		first, err := fetchSpan(q, c, start, half, splitsLeft-1)

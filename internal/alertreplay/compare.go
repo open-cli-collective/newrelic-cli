@@ -3,6 +3,7 @@ package alertreplay
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -10,7 +11,8 @@ import (
 	"time"
 )
 
-// maxQueries bounds how much history one version of one condition may read. A short window over a
+// maxQueries bounds how much history one version of one condition may read, not counting the extra
+// queries that split one New Relic could not finish. A short window over a
 // long period needs many queries, so Compare shortens the period instead.
 const maxQueries = 60
 
@@ -34,11 +36,15 @@ type Change struct {
 }
 
 // Compare replays every condition that differs between two sets over [since, until).
-func Compare(q Querier, before, after []Condition, since, until time.Time) ([]Change, error) {
+// step, when set, is told which changed condition is about to be read, counting from 1.
+func Compare(q Querier, before, after []Condition, since, until time.Time, step func(n, of int)) ([]Change, error) {
+	pairs := slices.DeleteFunc(pair(before, after), func(p [2]*Condition) bool {
+		return p[0] != nil && p[1] != nil && sameBehavior(*p[0], *p[1])
+	})
 	var changes []Change
-	for _, p := range pair(before, after) {
-		if p[0] != nil && p[1] != nil && sameBehavior(*p[0], *p[1]) {
-			continue
+	for n, p := range pairs {
+		if step != nil {
+			step(n+1, len(pairs))
 		}
 		c := Change{Before: Version{Condition: p[0]}, After: Version{Condition: p[1]}, Since: since, Until: until}
 		for _, v := range []*Version{&c.Before, &c.After} {
@@ -49,7 +55,7 @@ func Compare(q Querier, before, after []Condition, since, until time.Time) ([]Ch
 			if why := v.Condition.Unsupported(); why != "" {
 				c.Skipped = why
 			}
-			longest := time.Duration(maxQueries*(maxBuckets-v.Condition.Signal.Window/v.Condition.step())*v.Condition.step()) * time.Second
+			longest := time.Duration(maxQueries*max(1, v.Condition.windowsPerQuery())*v.Condition.step()) * time.Second
 			if s := until.Add(-longest); s.After(c.Since) {
 				c.Since = s
 			}
@@ -99,7 +105,7 @@ func pair(before, after []Condition) [][2]*Condition {
 	out := make([][2]*Condition, len(after))
 	for i := range after {
 		out[i][1] = &after[i]
-		if len(after[i].ID) > 0 {
+		if hasID(after[i]) {
 			out[i][0] = find(func(c Condition) bool { return bytes.Equal(c.ID, after[i].ID) })
 		}
 	}
@@ -116,8 +122,20 @@ func pair(before, after []Condition) [][2]*Condition {
 	return out
 }
 
+func hasID(c Condition) bool {
+	id := string(c.ID)
+	return id != "" && id != "null" && id != `""`
+}
+
+// sameBehavior compares everything Replay reads.
 func sameBehavior(a, b Condition) bool {
-	return len(Differences(a, b)) == 0
+	behavior := func(c Condition) Condition {
+		on := c.enabled()
+		c.ID, c.Name, c.Enabled = nil, "", &on
+		c.NRQL.Query = strings.Join(strings.Fields(c.NRQL.Query), " ")
+		return c
+	}
+	return reflect.DeepEqual(behavior(a), behavior(b))
 }
 
 // Differences describes, in words, every setting that changes what a condition does.
@@ -140,6 +158,9 @@ func Differences(a, b Condition) []string {
 	add("Empty windows", fillText(a.Signal), fillText(b.Signal))
 	add("When data stops", lossText(a.Expiration), lossText(b.Expiration))
 	add("Closes by itself after", Span(a.TimeLimit), Span(b.TimeLimit))
+	if len(out) == 0 && !sameBehavior(a, b) {
+		out = append(out, "A setting changed that these lines do not show")
+	}
 	return out
 }
 
@@ -157,8 +178,12 @@ func limits(c Condition) string {
 
 func (t Term) text(c Condition) string {
 	s := symbols[t.Operator] + " " + Num(t.Threshold)
-	if strings.EqualFold(t.Occurrences, "ALL") && t.Duration > c.step() {
-		s += " for " + Span(t.Duration)
+	if t.Duration > c.Signal.Window {
+		if strings.EqualFold(t.Occurrences, "ALL") {
+			s += " for " + Span(t.Duration)
+		} else {
+			s += " once in " + Span(t.Duration)
+		}
 	}
 	return s
 }
@@ -212,7 +237,7 @@ func Num(v float64) string {
 	if v == float64(int64(v)) {
 		return strconv.FormatInt(int64(v), 10)
 	}
-	return strconv.FormatFloat(v, 'g', 4, 64)
+	return strconv.FormatFloat(v, 'g', 6, 64)
 }
 
 // Span formats a number of seconds for reading.

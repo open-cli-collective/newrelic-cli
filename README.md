@@ -606,6 +606,45 @@ DEF456...                               production-web          APPLICATION     
 
 ---
 
+### keys
+
+Manage New Relic API keys (user and ingest keys).
+
+**Aliases:** `key`
+
+Output shows `<redacted>` in place of a key's value, because a terminal
+cannot tell a person from an agent transcript or a CI log. `keys get` and
+`keys create` take one destination for the value:
+
+| Flag | Description |
+|------|-------------|
+| `--reveal` | Print the value instead of `<redacted>` |
+| `--to-file <path>` | Write the value, with no added newline, to a new file created with mode 0600 (on Windows the file takes its directory's permissions) |
+| `--overwrite` | Let `--to-file` replace an existing file |
+| `--to-command <cmd>` | Run this shell command (`sh -c`, or `cmd.exe` on Windows) with the value on its stdin |
+
+The three are mutually exclusive, and a destination that cannot be used (a
+missing directory, an existing file without `--overwrite`, an empty value)
+fails before any API call, so `keys create` never mints a key it cannot
+deliver. New Relic returns a user key's value only to the user who owns it;
+for anyone else `--reveal`, `--to-file` and `--to-command` say so and deliver
+nothing.
+
+```bash
+nrq keys list --type user
+nrq keys get <key-id>                           # details; the value shows as <redacted>
+nrq keys get <key-id> --to-file ./key           # the value, in a file only you can read
+nrq keys get <key-id> --reveal                  # the value, printed
+nrq keys create --type user --name "ci" --to-command '<command that reads the value on stdin>'
+nrq keys update <key-id> --notes "rotated"
+nrq keys delete <key-id> --type user --force
+```
+
+Without a destination, `keys create` shows `<redacted>` and how to read the
+value later (`nrq keys get <key-id> --to-file <path>`).
+
+---
+
 ### logs link
 
 Generate a New Relic deep link that opens the log viewer with a Lucene filter query pre-populated.

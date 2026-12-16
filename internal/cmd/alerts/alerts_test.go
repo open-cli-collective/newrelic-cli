@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/open-cli-collective/newrelic-cli/api"
 	"github.com/open-cli-collective/newrelic-cli/internal/alertreplay"
 	"github.com/open-cli-collective/newrelic-cli/internal/cmd/root"
+	"github.com/open-cli-collective/newrelic-cli/internal/exitcode"
 )
 
 func newOptions(t *testing.T, format string) (*compareOptions, *bytes.Buffer) {
@@ -79,6 +81,11 @@ func TestCompareRejectsBadInputBeforeReadingCredentials(t *testing.T) {
 		set(o)
 		assert.ErrorContains(t, runCompare(o, empty, empty), want)
 	}
+	for _, path := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing", "card.svg")} {
+		o, _ := newOptions(t, "table")
+		o.svg = path
+		assert.ErrorContains(t, runCompare(o, empty, empty), "cannot write --svg")
+	}
 	o, _ := newOptions(t, "table")
 	assert.Error(t, runCompare(o, "missing.json", empty))
 }
@@ -133,4 +140,56 @@ func TestStatusFeedEndsIdleWhenInterrupted(t *testing.T) {
 	run, err = statusfeed.Start(statusfeed.Options{App: "nrq", Title: "test"})
 	require.NoError(t, err)
 	assert.Equal(t, 130, endInterrupted(run, os.Interrupt))
+}
+
+func TestCheckWritableLeavesTheFileAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "card.svg")
+	require.NoError(t, checkWritable(path))
+	assert.NoFileExists(t, path)
+	require.NoError(t, os.WriteFile(path, []byte("an older card"), 0o600))
+	require.NoError(t, checkWritable(path))
+	card, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "an older card", string(card))
+}
+
+func TestCompareFlags(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "empty.json")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	for want, args := range map[string][]string{
+		"--since must be before --until": {"--until", "60 days ago"},
+		"invalid --since":                {"--since", "whenever"},
+		"invalid --until":                {"--until", "whenever"},
+		"cannot write --svg":             {"--svg", t.TempDir()},
+	} {
+		o, _ := newOptions(t, "table")
+		cmd := newCompareCmd(o.Options)
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		cmd.SetArgs(append([]string{empty, empty}, args...))
+		assert.ErrorContains(t, cmd.Execute(), want)
+	}
+}
+
+func TestAFailureStillPrintsWhatFinished(t *testing.T) {
+	served := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if served++; served > 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		_, _ = w.Write([]byte(`{"data":{"actor":{"account":{"nrql":{"results":[]}}}}}`))
+	}))
+	defer server.Close()
+	file := filepath.Join(t.TempDir(), "policy.json")
+	condition := `{"name":"NAME","nrql":{"query":"SELECT count(*) FROM Log"},"signal":{"aggregationDelay":60},"terms":[{"threshold":1,"thresholdDuration":60,"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`
+	require.NoError(t, os.WriteFile(file, []byte(`{"conditions":[`+strings.Replace(condition, "NAME", "First", 1)+","+strings.Replace(condition, "NAME", "Second", 1)+`]}`), 0o600))
+	after, err := alertreplay.Load(file)
+	require.NoError(t, err)
+	client := api.NewWithConfig(api.ClientConfig{APIKey: "key", AccountID: "1"})
+	client.NerdGraphURL = server.URL
+	o, out := newOptions(t, "plain")
+	err = o.compare(client, nil, after, time.Unix(0, 0), time.Unix(3600, 0))
+	assert.Equal(t, exitcode.AuthError, exitcode.FromError(err))
+	assert.Contains(t, out.String(), "First")
+	assert.NotContains(t, out.String(), "Second")
+	assert.NoFileExists(t, o.svg)
 }

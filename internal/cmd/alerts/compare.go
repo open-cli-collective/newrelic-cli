@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -75,6 +76,9 @@ func runCompare(o *compareOptions, oldPath, newPath string) error {
 	if !since.Before(until) {
 		return fmt.Errorf("--since must be before --until")
 	}
+	if err := checkWritable(o.svg); err != nil {
+		return fmt.Errorf("cannot write --svg: %w", err)
+	}
 	client, err := o.APIClient()
 	if err != nil {
 		return err
@@ -97,6 +101,8 @@ func (o *compareOptions) compare(client *api.Client, before, after []alertreplay
 	}})
 	if err == nil {
 		err = o.show(changes)
+	} else if len(changes) > 0 {
+		err = errors.Join(err, o.table(changes)) // no card: it would look complete
 	}
 	end := statusfeed.End{State: statusfeed.Done, Msg: fmt.Sprintf("Replayed %d changed conditions", len(changes))}
 	if err != nil {
@@ -141,6 +147,13 @@ func (o *compareOptions) show(changes []alertreplay.Change) error {
 		v.Println("No condition changed what it does")
 		return o.draw(changes)
 	}
+	if err := o.table(changes); err != nil {
+		return err
+	}
+	return o.draw(changes)
+}
+
+func (o *compareOptions) table(changes []alertreplay.Change) error {
 	rows := make([][]string, len(changes))
 	for i, c := range changes {
 		count := func(n int) string {
@@ -158,10 +171,23 @@ func (o *compareOptions) show(changes []alertreplay.Change) error {
 			count(len(c.OnlyBefore)), count(len(c.OnlyAfter)), c.Since.Format(time.RFC3339), c.Until.Format(time.RFC3339), firstData, c.Headline(),
 		}
 	}
-	if err := v.Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE", "UNTIL", "FIRST DATA", "RESULT"}, rows); err != nil {
+	return o.View().Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE", "UNTIL", "FIRST DATA", "RESULT"}, rows)
+}
+
+// checkWritable fails when a file cannot be written, and leaves the file as it was.
+func checkWritable(path string) error {
+	if path == "" {
+		return nil
+	}
+	_, statErr := os.Stat(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
 		return err
 	}
-	return o.draw(changes)
+	if err := f.Close(); err != nil || statErr == nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 func (o *compareOptions) draw(changes []alertreplay.Change) error {

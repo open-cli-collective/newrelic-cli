@@ -733,3 +733,44 @@ func TestALossInsideOneWindowIsNotReplayed(t *testing.T) {
 	c.Expiration = Expiration{Duration: 600}
 	assert.Empty(t, c.Unsupported(1))
 }
+
+func TestEveryOperator(t *testing.T) {
+	for operator, opens := range map[string][3]bool{ // below, equal to and above the threshold
+		"ABOVE":           {false, false, true},
+		"ABOVE_OR_EQUALS": {false, true, true},
+		"BELOW":           {true, false, false},
+		"BELOW_OR_EQUALS": {true, true, false},
+		"EQUALS":          {false, true, false},
+		"NOT_EQUALS":      {true, false, true},
+	} {
+		c := static("CADENCE", 60, 60, "ALL")
+		c.Terms[0].Operator = operator
+		for i, value := range []float64{1, 2, 3} {
+			assert.Equal(t, opens[i], len(replay(c, at(60, value), 1000).Incidents) == 1, "%s %v", operator, value)
+		}
+	}
+}
+
+type failsOn struct {
+	*fakeNRDB
+	text string
+}
+
+func (f failsOn) QueryLongNRQL(q string) (*api.NRQLResult, error) {
+	if strings.Contains(q, f.text) {
+		return nil, api.ErrUnauthorized
+	}
+	return f.fakeNRDB.QueryLongNRQL(q)
+}
+
+func TestCompareKeepsWhatItFinishedBeforeAnError(t *testing.T) {
+	a := static("CADENCE", 60, 60, "ALL")
+	a.Name, a.NRQL.Query = "A", "SELECT count(*) FROM Log"
+	b := a
+	b.Name, b.NRQL.Query = "B", "SELECT count(*) FROM Broken"
+	changes, err := Compare(failsOn{&fakeNRDB{}, "Broken"}, nil, []Condition{a, b}, Options{Since: time.Unix(0, 0), Until: time.Unix(3600, 0)})
+	require.ErrorIs(t, err, api.ErrUnauthorized)
+	assert.ErrorContains(t, err, "B: ")
+	require.Len(t, changes, 1)
+	assert.Equal(t, "A", changes[0].Name)
+}

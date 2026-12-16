@@ -44,7 +44,8 @@ type Options struct {
 	Step func(n, of int)
 }
 
-// Compare replays every condition that differs between two sets over the period in o.
+// Compare replays every condition that differs between two sets over the period in o. With an error
+// it also returns the conditions it finished first.
 func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) {
 	pairs := slices.DeleteFunc(pair(before, after), func(p [2]*Condition) bool {
 		return p[0] != nil && p[1] != nil && sameBehavior(*p[0], *p[1])
@@ -78,7 +79,7 @@ func Compare(q Querier, before, after []Condition, o Options) ([]Change, error) 
 		if c.Skipped == "" {
 			for _, v := range []*Version{&c.Before, &c.After} {
 				if err := v.run(q, c.Since, until); err != nil {
-					return nil, fmt.Errorf("%s: %w", c.Name, err)
+					return changes, fmt.Errorf("%s: %w", c.Name, err)
 				}
 				for _, ws := range v.Series {
 					if t := time.Unix(ws[0].Start, 0).UTC(); c.FirstData.IsZero() || t.Before(c.FirstData) {

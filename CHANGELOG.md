@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`keys get` and `keys create` no longer print a key's value by default.**
+  They printed it, which is how a key value can reach an agent transcript or a
+  CI log. Output now shows `<redacted>`, and the value goes to one destination
+  you name: `--reveal` prints it, `--to-file <path>` writes it to a new file
+  with mode 0600 (`--overwrite` replaces a file), and `--to-command <cmd>`
+  runs the command with the value on stdin. A destination that cannot be used
+  fails before any API call. A script that read the value from
+  `keys create --output plain` gets `<redacted>` in that column and moves to
+  `--to-file` or `--to-command`. `keys get --output plain` gains a last column
+  for the value: `<redacted>`, the value with `--reveal`, or empty when the API
+  returned none.
+
 ### Changed
 
 - **Migrated all commands off deprecated New Relic APIs onto NerdGraph.**
@@ -47,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Writes to resources that teams commonly manage as code print a one-time note
+  to stderr before the write: `dashboards create/update/delete`,
+  `synthetics create/update/delete`, and `nerdgraph query` mutations that
+  create, update or delete dashboards, alert policies, NRQL alert conditions
+  or synthetic monitors. Stdout and exit codes are unchanged. Set
+  `NEWRELIC_CLI_NO_AS_CODE_NOTICE=1` to hide it.
 - Linux distribution support via Snap, APT, and RPM packages ([#67](https://github.com/open-cli-collective/newrelic-cli/pull/67))
 - `nrq init` command for guided API key setup ([#60](https://github.com/open-cli-collective/newrelic-cli/pull/60))
 - `nrq config test` and `config clear` subcommands ([#60](https://github.com/open-cli-collective/newrelic-cli/pull/60))

@@ -124,6 +124,10 @@ sudo rpm -i nrq-VERSION.x86_64.rpm
 go install github.com/open-cli-collective/newrelic-cli/cmd/nrq@latest
 ```
 
+### Arch Linux / Omarchy
+
+Add the signed [Open CLI Collective pacman repository](https://github.com/open-cli-collective/linux-packages#arch-linux-pacman) once. Native Arch packages are published with new releases and updated by `sudo pacman -Syu`. Install with `sudo pacman -Syu nrq`; executable names remain unchanged.
+
 ## Quick Start
 
 ```bash
@@ -146,6 +150,7 @@ nrq apps list
 | `NEWRELIC_API_KEY` | New Relic User API key (`NRAK-`) | **Setup ingress only** — accepted by `nrq init --api-key-from-env` / `nrq set-credential --from-env`; **not** read at runtime |
 | `NEWRELIC_ACCOUNT_ID` | New Relic account ID (non-secret) | Runtime override; precedence **env > config.yml** |
 | `NEWRELIC_REGION` | API region: `US` (default) or `EU` (non-secret) | Runtime override; precedence **env > config.yml** |
+| `NEWRELIC_CLI_NO_AS_CODE_NOTICE` | Set to `1` or `true` to hide the [managed-as-code note](#resources-managed-as-code) | Runtime; stderr only |
 
 ### CLI Configuration Commands
 
@@ -221,6 +226,37 @@ fail loudly rather than silently picking a winner.
 
 - **API key:** OS keyring only at runtime (env is setup-ingress only).
 - **account_id / region:** environment variable > `config.yml` > built-in default.
+
+### Resources managed as code
+
+Dashboards, alert policies, NRQL alert conditions and synthetic monitors are
+often managed as code (Terraform, a repository or similar). A direct change
+can be overwritten by the next deploy from that source, so before nrq writes
+one of these it prints a note to stderr:
+
+```
+Note: dashboards are often managed as code (Terraform, a repository or similar), and the next deploy from that source can overwrite a direct change.
+Check for a source of truth before making this change. Set NEWRELIC_CLI_NO_AS_CODE_NOTICE=1 to hide this note.
+```
+
+The note is printed once per invocation, before the write is sent, by:
+
+- `dashboards create`, `update` and `delete`
+- `synthetics create`, `update` and `delete`
+- `nerdgraph query` when the document is a mutation whose top-level fields
+  create, update or delete dashboards (`dashboardCreate`, `dashboardUpdate`,
+  `dashboardUpdatePage`, `dashboardUpdateWidgetsInPage`,
+  `dashboardAddWidgetsToPage`, `dashboardDelete`, `dashboardUndelete`), alert
+  policies (`alertsPolicyCreate`, `alertsPolicyUpdate`, `alertsPolicyDelete`),
+  alert conditions (`alertsNrqlCondition*`, `alertsConditionDelete`) or
+  synthetic monitors (`syntheticsCreate*Monitor`, `syntheticsUpdate*Monitor`,
+  `syntheticsDeleteMonitor`, `syntheticsUpdateScript`). One note names every
+  kind the mutation touches. Read-only queries and other mutations print
+  nothing.
+
+The note never prompts or blocks, and never changes stdout or the exit code,
+so JSON output stays machine-parseable. Set `NEWRELIC_CLI_NO_AS_CODE_NOTICE=1`
+to hide it.
 
 ### Shell Completion
 
@@ -315,7 +351,7 @@ nrq apps get "production-api"
 **Table Output:**
 ```
 ID:              12345678
-GUID:            MjcxMjY0MHxBUE18QVBQTElDQVRJT058MTIzNDU2Nzg
+GUID:            MTIzNDU2N3xBUE18QVBQTElDQVRJT058MTIzNDU2Nzg
 Name:            production-api
 Language:        ruby
 Alert Status:    NOT_ALERTING
@@ -396,6 +432,18 @@ nrq dashboards get <guid>
 nrq dashboards get "ABC123..."
 ```
 
+#### dashboards create / update / delete
+
+Create and update dashboards from a JSON definition, or delete one by GUID.
+See `nrq dashboards create --help` for the JSON schema. Each prints the
+[managed-as-code note](#resources-managed-as-code) to stderr before the write.
+
+```bash
+nrq dashboards create --from-file dashboard.json
+nrq dashboards update <guid> --from-file dashboard.json
+nrq dashboards delete <guid>
+```
+
 ---
 
 ### deployments
@@ -416,7 +464,7 @@ nrq deployments list 12345678
 nrq deployments list --name "My Application"
 
 # By entity GUID
-nrq deployments list --guid "MjcxMjY0MHxBUE18..."
+nrq deployments list --guid "MTIzNDU2N3xBUE18..."
 
 # With time filtering
 nrq deployments list 12345678 --since "7 days ago" --until "yesterday"
@@ -455,7 +503,7 @@ nrq deployments create 12345678 --revision v1.2.3
 nrq deployments create --name "My Application" --revision v1.2.3
 
 # By entity GUID
-nrq deployments create --guid "MjcxMjY0MHxBUE18..." --revision v1.2.3
+nrq deployments create --guid "MTIzNDU2N3xBUE18..." --revision v1.2.3
 
 # Full example
 nrq deployments create 12345678 \
@@ -555,6 +603,45 @@ GUID                                    NAME                    TYPE            
 ABC123...                               production-api          APPLICATION     APM         12345678
 DEF456...                               production-web          APPLICATION     APM         12345678
 ```
+
+---
+
+### keys
+
+Manage New Relic API keys (user and ingest keys).
+
+**Aliases:** `key`
+
+Output shows `<redacted>` in place of a key's value, because a terminal
+cannot tell a person from an agent transcript or a CI log. `keys get` and
+`keys create` take one destination for the value:
+
+| Flag | Description |
+|------|-------------|
+| `--reveal` | Print the value instead of `<redacted>` |
+| `--to-file <path>` | Write the value, with no added newline, to a new file created with mode 0600 (on Windows the file takes its directory's permissions) |
+| `--overwrite` | Let `--to-file` replace an existing file |
+| `--to-command <cmd>` | Run this shell command (`sh -c`, or `cmd.exe` on Windows) with the value on its stdin |
+
+The three are mutually exclusive, and a destination that cannot be used (a
+missing directory, an existing file without `--overwrite`, an empty value)
+fails before any API call, so `keys create` never mints a key it cannot
+deliver. New Relic returns a user key's value only to the user who owns it;
+for anyone else `--reveal`, `--to-file` and `--to-command` say so and deliver
+nothing.
+
+```bash
+nrq keys list --type user
+nrq keys get <key-id>                           # details; the value shows as <redacted>
+nrq keys get <key-id> --to-file ./key           # the value, in a file only you can read
+nrq keys get <key-id> --reveal                  # the value, printed
+nrq keys create --type user --name "ci" --to-command '<command that reads the value on stdin>'
+nrq keys update <key-id> --notes "rotated"
+nrq keys delete <key-id> --type user --force
+```
+
+Without a destination, `keys create` shows `<redacted>` and how to read the
+value later (`nrq keys get <key-id> --to-file <path>`).
 
 ---
 
@@ -715,6 +802,11 @@ nrq nerdgraph query '{
 }'
 ```
 
+A mutation that writes dashboards, alert policies, alert conditions or
+synthetic monitors prints the
+[managed-as-code note](#resources-managed-as-code) to stderr before it is
+sent; the JSON on stdout is unchanged.
+
 ---
 
 ### nrql
@@ -791,7 +883,8 @@ Create, update, and delete monitors from a JSON definition. Monitors are
 created via NerdGraph on the current synthetics runtimes; scripted monitors
 (`SCRIPT_API`, `SCRIPT_BROWSER`) take `script` and optional `runtime` fields.
 See `nrq synthetics create --help` for the JSON schema, valid frequencies,
-and locations.
+and locations. Each prints the
+[managed-as-code note](#resources-managed-as-code) to stderr before the write.
 
 ```bash
 nrq synthetics create --from-file monitor.json

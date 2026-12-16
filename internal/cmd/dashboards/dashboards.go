@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/open-cli-collective/newrelic-cli/api"
+	"github.com/open-cli-collective/newrelic-cli/internal/ascode"
 	"github.com/open-cli-collective/newrelic-cli/internal/cmd/root"
 	"github.com/open-cli-collective/newrelic-cli/internal/confirm"
 	"github.com/open-cli-collective/newrelic-cli/internal/view"
@@ -19,6 +20,12 @@ func Register(rootCmd *cobra.Command, opts *root.Options) {
 		Use:     "dashboards",
 		Aliases: []string{"dashboard", "dash"},
 		Short:   "Manage New Relic dashboards",
+		Long: `Manage New Relic dashboards.
+
+create, update and delete print a note to stderr before the write, because
+dashboards are often managed as code and a direct change can be overwritten by
+the next deploy from that source. Stdout and exit codes are unaffected. Set
+NEWRELIC_CLI_NO_AS_CODE_NOTICE=1 to hide the note.`,
 	}
 
 	dashboardsCmd.AddCommand(newListCmd(opts))
@@ -100,7 +107,7 @@ func newGetCmd(opts *root.Options) *cobra.Command {
 
 The GUID is a base64-encoded entity identifier from 'dashboards list' or
 the New Relic UI (visible in the dashboard URL).`,
-		Example: `  nrq dashboards get "MjcxMjY0MHxWSVp8REFTSEJPQVJEXDI5Mjg="`,
+		Example: `  nrq dashboards get "MTIzNDU2N3xWSVp8REFTSEJPQVJEXDI5Mjg="`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runGet(opts, api.EntityGUID(args[0]))
@@ -217,6 +224,7 @@ func runCreate(opts *createOptions) error {
 		return err
 	}
 
+	ascode.Notify(opts.Stderr, ascode.Dashboard)
 	dashboard, err := client.CreateDashboard(&input)
 	if err != nil {
 		return fmt.Errorf("failed to create dashboard: %w", err)
@@ -252,7 +260,7 @@ func newUpdateCmd(opts *root.Options) *cobra.Command {
 The JSON file format is the same as for 'dashboards create'.
 The GUID identifies which dashboard to update.`,
 		Example: `  # Update a dashboard from a JSON file
-  nrq dashboards update "MjcxMjY0MHxWSVp8REFTSEJPQVJEXDI5Mjg=" --from-file dashboard.json`,
+  nrq dashboards update "MTIzNDU2N3xWSVp8REFTSEJPQVJEXDI5Mjg=" --from-file dashboard.json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUpdate(updateOpts, api.EntityGUID(args[0]))
@@ -292,6 +300,7 @@ func runUpdate(opts *updateOptions, guid api.EntityGUID) error {
 		return err
 	}
 
+	ascode.Notify(opts.Stderr, ascode.Dashboard)
 	dashboard, err := client.UpdateDashboard(guid, &input)
 	if err != nil {
 		return fmt.Errorf("failed to update dashboard: %w", err)
@@ -329,10 +338,10 @@ Use --force to skip the confirmation prompt.
 
 WARNING: This action cannot be undone.`,
 		Example: `  # Delete with confirmation
-  nrq dashboards delete "MjcxMjY0MHxWSVp8REFTSEJPQVJEXDI5Mjg="
+  nrq dashboards delete "MTIzNDU2N3xWSVp8REFTSEJPQVJEXDI5Mjg="
 
   # Delete without confirmation (use with caution)
-  nrq dashboards delete "MjcxMjY0MHxWSVp8REFTSEJPQVJEXDI5Mjg=" --force`,
+  nrq dashboards delete "MTIzNDU2N3xWSVp8REFTSEJPQVJEXDI5Mjg=" --force`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDelete(deleteOpts, api.EntityGUID(args[0]))
@@ -358,6 +367,7 @@ func runDelete(opts *deleteOptions, guid api.EntityGUID) error {
 		return fmt.Errorf("failed to get dashboard: %w", err)
 	}
 
+	ascode.Notify(opts.Stderr, ascode.Dashboard)
 	if !opts.force {
 		p := &confirm.Prompter{
 			In:  opts.Stdin,

@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`alerts compare` replays two versions of a NRQL alert condition over past
-  data** and shows when each would have opened. `--svg` draws the result.
+  data** and shows when each would have opened. `--svg` draws the result, and
+  `--hide-signal-names` numbers the signals in it instead of naming them.
 
 ### Security
 

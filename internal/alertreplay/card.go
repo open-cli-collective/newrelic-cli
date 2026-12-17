@@ -24,15 +24,21 @@ const cardStyle = `text{font:14px system-ui,-apple-system,"Segoe UI",Helvetica,A
 
 type card struct {
 	strings.Builder
-	y float64
+	y     float64
+	names map[string]string // what to write for each signal; nil writes its name
 }
 
 func (c *card) text(x, y float64, class, anchor, s string) {
 	fmt.Fprintf(c, `<text x="%.1f" y="%.1f" class="%s" text-anchor="%s">%s</text>`, x, y, class, anchor, html.EscapeString(s))
 }
 
+// CardOptions changes what a card shows.
+type CardOptions struct {
+	HideSignalNames bool // number the signals instead, for a card read by people who may not see them
+}
+
 // Card draws the changes as one SVG image.
-func Card(changes []Change) string {
+func Card(changes []Change, o CardOptions) string {
 	c := &card{y: 14}
 	if len(changes) == 0 {
 		c.y += 26
@@ -44,11 +50,27 @@ func Card(changes []Change) string {
 			fmt.Fprintf(c, `<line x1="24" x2="976" y1="%.1f" y2="%.1f" class="sep"/>`, c.y, c.y)
 			c.y += 8
 		}
+		if o.HideSignalNames {
+			c.names = map[string]string{}
+			for _, name := range ch.signals() {
+				if name != "" {
+					c.names[name] = fmt.Sprintf("Signal %d", len(c.names)+1)
+				}
+			}
+		}
 		c.change(ch)
 	}
 	c.y += 20
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %.0f" width="%d" height="%.0f" role="img"><style>%s</style><rect width="100%%" height="100%%" fill="#fff"/>%s</svg>`+"\n",
 		cardWidth, c.y, cardWidth, c.y, cardStyle, c.String())
+}
+
+// signal is how the card writes a signal's name.
+func (c *card) signal(name string) string {
+	if c.names == nil {
+		return name
+	}
+	return c.names[name]
 }
 
 func (c *card) change(ch Change) {
@@ -71,7 +93,7 @@ func (c *card) change(ch Change) {
 	for _, name := range names[:min(len(names), maxRows)] {
 		if name != "" {
 			c.y += 26
-			c.text(24, c.y, "b", "start", clip(name, 110))
+			c.text(24, c.y, "b", "start", clip(c.signal(name), 110))
 		}
 		for _, side := range []struct {
 			label string
@@ -322,7 +344,7 @@ func (c *card) notes(ch Change) {
 	line := func(i Incident, what string) string {
 		who := ""
 		if i.Signal != "" {
-			who = clip(i.Signal, 50) + ": "
+			who = clip(c.signal(i.Signal), 50) + ": "
 		}
 		why := "value " + Num(i.Value)
 		if i.Lost {

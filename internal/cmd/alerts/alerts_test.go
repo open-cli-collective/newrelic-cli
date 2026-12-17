@@ -103,7 +103,7 @@ func readFeed(t *testing.T, dir string) string {
 func TestStatusFeedEndsWithTheExitCodeAndLeaksNothing(t *testing.T) {
 	const key, name, query = "NRAK-TESTKEY", "Secret condition", "SELECT count(*) FROM SecretEvent"
 	condition := filepath.Join(t.TempDir(), "c.json")
-	require.NoError(t, os.WriteFile(condition, []byte(`{"name":"`+name+`","nrql":{"query":"`+query+`"},"signal":{"aggregationDelay":60},"terms":[{"threshold":1,"thresholdDuration":60,"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`), 0o600))
+	require.NoError(t, os.WriteFile(condition, []byte(`{"name":"`+name+`","nrql":{"query":"`+query+`"},"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","threshold":1,"thresholdDuration":60,"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`), 0o600))
 	after, err := alertreplay.Load(condition)
 	require.NoError(t, err)
 
@@ -170,6 +170,24 @@ func TestCompareFlags(t *testing.T) {
 	}
 }
 
+func TestHideSignalNamesReachesTheImage(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		o, _ := newOptions(t, "table")
+		args := []string{"--svg", o.svg}
+		if hide {
+			args = append(args, "--hide-signal-names")
+		}
+		require.NoError(t, bindCompare(o).ParseFlags(args))
+		list := changes()
+		list[0].After.Result.Incidents[0].Signal, list[0].OnlyAfter[0].Signal = "store-1", "store-1"
+		require.NoError(t, o.show(list))
+		card, err := os.ReadFile(o.svg)
+		require.NoError(t, err)
+		assert.Equal(t, !hide, strings.Contains(string(card), "store-1"))
+		assert.Equal(t, hide, strings.Contains(string(card), "Signal 1"))
+	}
+}
+
 func TestAFailureStillPrintsWhatFinished(t *testing.T) {
 	t.Setenv("STATUS_FEED_DIR", "")
 	served := 0
@@ -181,7 +199,7 @@ func TestAFailureStillPrintsWhatFinished(t *testing.T) {
 	}))
 	defer server.Close()
 	file := filepath.Join(t.TempDir(), "policy.json")
-	condition := `{"name":"NAME","nrql":{"query":"SELECT count(*) FROM Log"},"signal":{"aggregationDelay":60},"terms":[{"threshold":1,"thresholdDuration":60,"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`
+	condition := `{"name":"NAME","nrql":{"query":"SELECT count(*) FROM Log"},"signal":{"aggregationDelay":60},"terms":[{"priority":"CRITICAL","threshold":1,"thresholdDuration":60,"operator":"ABOVE","thresholdOccurrences":"ALL"}]}`
 	require.NoError(t, os.WriteFile(file, []byte(`{"conditions":[`+strings.Replace(condition, "NAME", "First", 1)+","+strings.Replace(condition, "NAME", "Second", 1)+`]}`), 0o600))
 	after, err := alertreplay.Load(file)
 	require.NoError(t, err)

@@ -1,0 +1,4 @@
+{"results": [
+  {"beginTimeSeconds": 0, "endTimeSeconds": 3600, "count": 4},
+  {"beginTimeSeconds": 3600, "endTimeSeconds": 7200, "count": 9}
+]}

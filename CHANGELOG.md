@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`dashboards compare` runs two versions of a dashboard's queries over the
+  same period** and shows which charts would look different. `--svg` draws
+  them, and `--hide` replaces chosen facet values in the image.
 - **`alerts compare` replays two versions of a NRQL alert condition over past
   data** and shows when each would have opened. `--svg` draws the result, and
   `--hide-signal-names` numbers the signals in it instead of naming them.

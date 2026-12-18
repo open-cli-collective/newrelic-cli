@@ -1,0 +1,13 @@
+{
+  "name": "Checkout",
+  "variables": [{"name": "region", "replacementStrategy": "STRING", "defaultValues": [{"value": {"string": "*"}}]}],
+  "pages": [{
+    "name": "Orders",
+    "widgets": [
+      {"id": "1", "title": "Orders", "visualization": {"id": "viz.line"}, "rawConfiguration": {"nrqlQueries": [{"accountId": 1, "query": "SELECT count(*) FROM OrderPlaced TIMESERIES"}]}},
+      {"id": "2", "title": "Declines by store", "visualization": {"id": "viz.bar"}, "rawConfiguration": {"nrqlQueries": [{"accountId": 1, "query": "SELECT count(*) AS 'Declined payments' FROM Payment WHERE ok IS FALSE FACET store"}]}},
+      {"id": "3", "title": "Refunds", "visualization": {"id": "viz.billboard"}, "rawConfiguration": {"nrqlQueries": [{"accountId": 1, "query": "SELECT count(*) FROM Refund WHERE region IN ({{region}})"}]}},
+      {"id": "5", "title": "Refund value", "visualization": {"id": "viz.billboard"}, "rawConfiguration": {"nrqlQueries": [{"accountId": 1, "query": "SELECT sum(amount) FROM Refund"}]}}
+    ]
+  }]
+}

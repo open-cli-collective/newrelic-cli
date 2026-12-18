@@ -36,8 +36,13 @@ newrelic-cli/
 │   ├── ascode/   # stderr note before writes to resources managed as code
 │   ├── cmd/      # Cobra commands by resource
 │   ├── config/   # non-secret config
+│   ├── dashcompare/ # runs two versions of a dashboard's queries and compares the results
 │   ├── keychain/ # cli-common credstore adapter and legacy migration
+│   ├── nrql/     # reads NRQL: quoted text, comments, keywords, clauses
+│   ├── outfile/  # checks an output file can be written before slow work starts
+│   ├── runfeed/  # ends a command's status feed when a signal stops it
 │   ├── secretout/ # where a command sends a secret value it returns
+│   ├── svgcard/  # text, clipping and base style shared by the comparison cards
 │   ├── version/  # build-time version injection
 │   └── view/     # text/table rendering helpers
 ├── Makefile
@@ -120,11 +125,13 @@ Local convenience copy, if present: `../cli-common/docs/scriptability.md`
 
 ## Status Feed
 
-`nrq alerts compare` writes a status feed with
-`github.com/piekstra/status-feed`. Its messages give counts only, never
-condition names, signal names or queries, and `End` carries
-the code the process returns: `exitcode.FromError` when the command finishes or
-fails, and 130 or 143 with state `idle` when a signal stops it (`endOnSignal`).
+`nrq alerts compare` and `nrq dashboards compare` write a status feed with
+`github.com/piekstra/status-feed`. Their messages give counts only, never
+condition names, signal names, chart titles, facet values or queries, and `End`
+carries the code the process returns: `exitcode.FromError` when the command
+finishes or fails, and 130 or 143 with state `idle` when a signal stops it
+(`runfeed.EndOnSignal`). A command that writes a file after slow work checks
+it first with `outfile.CheckWritable`.
 
 Shared status feed policy (§5.1):
 
@@ -132,6 +139,23 @@ Shared status feed policy (§5.1):
 Source of truth: https://github.com/open-cli-collective/cli-common/blob/main/docs/output-and-rendering.md
 Local convenience copy, if present: `../cli-common/docs/output-and-rendering.md`
 ```
+
+## Dashboard Comparison
+
+`nrq dashboards compare` runs `internal/dashcompare`: `pair` matches the
+charts of both versions (widget id, then page and title, then title, then an
+identical query, then a similar query on the same page), `Compare` runs each
+changed chart's first query in both versions over one period, `shape` reduces
+the results to rows or one time series, `judge` names what changed, and
+`Card` draws it. `Period` and `facetNames` read queries through
+`internal/nrql`, which `internal/alertreplay` uses too: it skips quoted text
+(with backslash escapes) and comments, and splits a query into clauses and a
+clause into items. Labels come from the queries as run, with variables filled.
+`--hide` letters every facet value whose names match, and also every value
+whose facet it cannot name, so a query it misreads hides more rather than
+less. A query New Relic rejects is a failing chart; any other error
+stops the command. Values within 1% count as equal, because New Relic
+estimates percentiles and unique counts.
 
 ## Alert Replay
 

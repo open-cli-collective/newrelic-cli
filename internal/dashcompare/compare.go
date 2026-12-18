@@ -3,7 +3,6 @@ package dashcompare
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -29,8 +28,9 @@ type Change struct {
 	Page, Title string
 	Kind        Kind
 	Text        string // what the change does, in a few words
-	Query       string // the new version's query, whose FACET names the facet values
-	Old, New    result
+	// The queries and what they returned; each query's FACET names its own result's facet values.
+	oldQuery, newQuery string
+	before, after      result
 }
 
 // Report is everything a change does to a dashboard.
@@ -114,7 +114,7 @@ func Compare(q Querier, before, after Dashboard, o Options) (Report, error) {
 }
 
 func compareChart(q Querier, before, after Dashboard, p [2]chart, o Options) (Change, error) {
-	c := Change{Page: p[1].Page, Title: p[1].name(), Query: p[1].query()}
+	c := Change{Page: p[1].Page, Title: p[1].name(), oldQuery: p[0].query(), newQuery: p[1].query()}
 	run := func(d Dashboard, w chart) (result, error) {
 		for _, nq := range w.RawConfiguration.NRQLQueries {
 			if nq.AccountID != 0 && o.Account != 0 && nq.AccountID != o.Account {
@@ -132,30 +132,36 @@ func compareChart(q Querier, before, after Dashboard, p [2]chart, o Options) (Ch
 		return shape(res.Results), nil
 	}
 	var err error
-	if c.Old, err = run(before, p[0]); err != nil {
+	if c.before, err = run(before, p[0]); err != nil {
 		return c, err
 	}
-	if c.New, err = run(after, p[1]); err != nil {
+	if c.after, err = run(after, p[1]); err != nil {
 		return c, err
 	}
-	c.Kind, c.Text = judge(c.Old, c.New)
+	c.Kind, c.Text = judge(c.before, c.after)
 	return c, nil
 }
-
-var (
-	sinceClause = regexp.MustCompile(`(?i)\bSINCE\b`)
-	untilClause = regexp.MustCompile(`(?i)\bUNTIL\b.*?(\bTIMESERIES\b|\bLIMIT\b|\bFACET\b|\bCOMPARE\b|$)`)
-)
 
 // Period makes a query read [since, until). A query with its own SINCE keeps it, so a chart of the
 // last hour stays a chart of the last hour, ending at until.
 func Period(q string, since, until time.Time) string {
-	q = strings.Join(strings.Fields(q), " ")
-	q = untilClause.ReplaceAllString(q, "$1")
-	if !sinceClause.MatchString(q) {
+	var b strings.Builder
+	last, hasSince := 0, false
+	for _, c := range clauses(q) {
+		switch c.word {
+		case "SINCE":
+			hasSince = true
+		case "UNTIL":
+			b.WriteString(q[last:c.start])
+			last = c.end
+		}
+	}
+	b.WriteString(q[last:])
+	q = strings.TrimSpace(b.String())
+	if !hasSince {
 		q += fmt.Sprintf(" SINCE %d", since.UnixMilli())
 	}
-	return strings.TrimSpace(q) + fmt.Sprintf(" UNTIL %d", until.UnixMilli())
+	return q + fmt.Sprintf(" UNTIL %d", until.UnixMilli())
 }
 
 // similar reports whether at least 80% of two queries' words are shared (the Dice coefficient).

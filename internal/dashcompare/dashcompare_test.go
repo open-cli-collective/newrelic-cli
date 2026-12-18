@@ -84,7 +84,7 @@ func TestARejectedQueryIsAFailingChartAndOtherErrorsStop(t *testing.T) {
 	r, err := Compare(&fakeNRDB{err: map[string]error{"OrderPlaced": rejected}}, old, fresh, Options{})
 	require.NoError(t, err)
 	assert.Equal(t, Fails, r.Changes[0].Kind)
-	assert.Equal(t, "Unknown function", r.Changes[0].New.Failed)
+	assert.Equal(t, "Unknown function", r.Changes[0].after.Failed)
 
 	_, err = Compare(&fakeNRDB{err: map[string]error{"OrderPlaced": io.ErrUnexpectedEOF}}, old, fresh, Options{})
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
@@ -155,8 +155,15 @@ func TestRenamesDoNotGuess(t *testing.T) {
 
 func TestPeriod(t *testing.T) {
 	since, until := time.UnixMilli(1000), time.UnixMilli(2000)
-	assert.Equal(t, "SELECT count(*) FROM Log FACET x SINCE 1000 UNTIL 2000", Period("SELECT count(*)\n FROM Log FACET x", since, until))
-	assert.Equal(t, "SELECT count(*) FROM Log SINCE 1 day ago TIMESERIES UNTIL 2000", Period("SELECT count(*) FROM Log SINCE 1 day ago UNTIL 1 hour ago TIMESERIES", since, until))
+	for _, c := range []struct{ in, want string }{
+		{"SELECT count(*)\n FROM Log FACET x", "SELECT count(*)\n FROM Log FACET x SINCE 1000 UNTIL 2000"},
+		{"SELECT count(*) FROM Log SINCE 1 day ago UNTIL 1 hour ago TIMESERIES", "SELECT count(*) FROM Log SINCE 1 day ago TIMESERIES UNTIL 2000"},
+		{"SELECT count(*) FROM Log UNTIL 1 hour ago SINCE 1 day ago", "SELECT count(*) FROM Log SINCE 1 day ago UNTIL 2000"},
+		{"SELECT count(*) FROM Log WHERE message LIKE '%since%'", "SELECT count(*) FROM Log WHERE message LIKE '%since%' SINCE 1000 UNTIL 2000"},
+		{"SELECT filter(count(*), WHERE a = 1) FROM Log UNTIL now WHERE b = 'x  y'", "SELECT filter(count(*), WHERE a = 1) FROM Log WHERE b = 'x  y' SINCE 1000 UNTIL 2000"},
+	} {
+		assert.Equal(t, c.want, Period(c.in, since, until), c.in)
+	}
 }
 
 func TestFill(t *testing.T) {
@@ -171,14 +178,39 @@ func TestFill(t *testing.T) {
 	assert.Equal(t, "y LIKE '%'", Dashboard{}.fill("y IN ({{all}})"))
 }
 
-func TestLabelerHidesOnlyMatchingFacets(t *testing.T) {
+func TestFacetNames(t *testing.T) {
+	for _, c := range []struct {
+		q    string
+		want [][]string
+	}{
+		{"SELECT count(*) FROM Log FACET capture(host, r'(?P<env>[a-z]+)-.*') AS 'Env', context.Fi, route",
+			[][]string{{"Env"}, {"Fi", "context.Fi"}, {"route"}}},
+		{"SELECT count(*) FROM Log FACET fi WHERE appName = 'x'", [][]string{{"fi"}}},
+		{"SELECT count(*) FROM Log FACET fi EXTRAPOLATE", [][]string{{"fi"}}},
+		{"SELECT count(*) FROM Log FACET customerName AS 'Name' LIMIT 5", [][]string{{"Name", "customerName"}}},
+		{"SELECT count(*) FROM Log WHERE message = 'no FACET here' FACET fi", [][]string{{"fi"}}},
+		{"SELECT count(*) FROM Log FACET CASES(WHERE a = 1 AS 'one', WHERE a = 2 AS 'two')", [][]string{nil}},
+		{"SELECT count(*) FROM Log", nil},
+	} {
+		assert.Equal(t, c.want, facetNames(c.q), c.q)
+	}
+}
+
+func TestLabelerHidesMatchingFacetsAndWhatItCannotName(t *testing.T) {
 	q := "SELECT count(*) FROM Log FACET capture(host, r'(?P<env>[a-z]+)-.*') AS 'Env', context.Fi, route"
-	assert.Equal(t, []string{"Env", "Fi", "route"}, facetNames(q))
-	label := labeler(q, regexp.MustCompile(`(?i)^fi$`), new(bool))
+	l := newLabeler(regexp.MustCompile(`(?i)^fi$`))
+	label := l.of(q)
 	assert.Equal(t, "prd, Fi A, /orders", label([]string{"prd", "first-bank", "/orders"}))
 	assert.Equal(t, "prd, Fi B, /orders", label([]string{"prd", "second-bank", "/orders"}))
 	assert.Equal(t, "prd, Fi A, /refunds", label([]string{"prd", "first-bank", "/refunds"}))
-	assert.Equal(t, "prd, first-bank", labeler(q, nil, new(bool))([]string{"prd", "first-bank"}))
+	assert.True(t, l.used)
+	assert.Equal(t, "prd, first-bank", newLabeler(nil).of(q)([]string{"prd", "first-bank"}))
+
+	l = newLabeler(regexp.MustCompile(`^customer$`))
+	assert.Equal(t, "customer A", l.of("SELECT count(*) FROM Log FACET customer")([]string{"acme"}))
+	assert.Equal(t, "gold", l.of("SELECT count(*) FROM Log FACET CASES(WHERE x > 1) AS tier")([]string{"gold"}))
+	assert.Equal(t, "facet A, facet B", l.of("SELECT count(*) FROM Log")([]string{"acme", "globex"}))
+	assert.Equal(t, "customer A, facet B", l.of("SELECT count(*) FROM Log FACET customer")([]string{"acme", "globex"}))
 }
 
 func TestCard(t *testing.T) {
@@ -202,9 +234,9 @@ func TestCard(t *testing.T) {
 	assert.Contains(t, svg, "Added: Refund value")
 
 	r.Changes[0].Kind, r.Changes[0].Text = Numbers, "Numbers change"
-	r.Changes[0].New.Rows[0].Values["Declines"] = 9.0
-	r.Changes[0].Old.All, r.Changes[0].New.All = []string{"Declines"}, []string{"Declines"}
-	r.Changes[0].Old.Cols, r.Changes[0].New.Cols = []string{"Declines"}, []string{"Declines"}
+	r.Changes[0].after.Rows[0].Values["Declines"] = 9.0
+	r.Changes[0].before.All, r.Changes[0].after.All = []string{"Declines"}, []string{"Declines"}
+	r.Changes[0].before.Cols, r.Changes[0].after.Cols = []string{"Declines"}, []string{"Declines"}
 	assert.Contains(t, Card(r, CardOptions{}), "North &lt;1&gt;")
 	assert.NotContains(t, Card(r, CardOptions{Hide: regexp.MustCompile("store")}), "North")
 }

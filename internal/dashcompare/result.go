@@ -199,6 +199,15 @@ const (
 	BothFail              // the query fails both ways
 )
 
+// broken reports whether the chart stops showing data.
+func (k Kind) broken() bool { return k == Fails || k == Empties }
+
+// changed reports whether the chart shows something different that still works.
+func (k Kind) changed() bool { return k >= Measures && k <= Labels }
+
+// shown reports whether the card draws the chart rather than only counting it.
+func (k Kind) shown() bool { return k < Same }
+
 // judge decides what a change does to a chart, and says it in a few words.
 func judge(a, b result) (Kind, string) {
 	switch {

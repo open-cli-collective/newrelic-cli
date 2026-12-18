@@ -2,12 +2,13 @@ package dashcompare
 
 import (
 	"fmt"
-	"html"
 	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/open-cli-collective/newrelic-cli/internal/svgcard"
 )
 
 // CardOptions changes what a card shows.
@@ -25,21 +26,16 @@ const (
 	maxShown  = 8
 )
 
-const cardStyle = `text{font:14px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2328}
+const cardStyle = svgcard.BaseStyle + `
 .h{font-size:22px;font-weight:650}.t{font-weight:600}.m{fill:#59636e;font-size:12.5px}
 .bad{fill:#b3261e;font-weight:600}.good{fill:#1a7f37;font-weight:600}.chg{fill:#9a6700;font-weight:600}
 .old{fill:#afb8c1}.new{fill:#2a78d6}.lo{stroke:#afb8c1;stroke-width:2;fill:none}.ln{stroke:#2a78d6;stroke-width:2;fill:none}
 .ax{stroke:#d1d9e0}.sep{stroke:#eaeef2}`
 
 type card struct {
-	strings.Builder
-	y float64
-	// lettered is set once a hidden facet value is drawn, so the footer mentions it only then.
-	lettered bool
-}
-
-func (c *card) text(x, y float64, class, anchor, s string) {
-	fmt.Fprintf(c, `<text x="%.0f" y="%.0f" class="%s" text-anchor="%s">%s</text>`, x, y, class, anchor, html.EscapeString(s))
+	svgcard.Canvas
+	y     float64
+	names *labeler
 }
 
 func (c *card) rect(x, y, w, h float64, class string) {
@@ -48,9 +44,9 @@ func (c *card) rect(x, y, w, h float64, class string) {
 
 // Card draws a report as one SVG image.
 func Card(r Report, o CardOptions) string {
-	c := &card{y: 40}
+	c := &card{y: 40, names: newLabeler(o.Hide)}
 	counts := r.Counts()
-	c.text(left, c.y, "h", "start", Headline(r))
+	c.Text(left, c.y, "h", "start", Headline(r))
 	var other []string
 	if n := len(r.Added); n > 0 {
 		other = append(other, fmt.Sprintf("%d added", n))
@@ -61,27 +57,27 @@ func Card(r Report, o CardOptions) string {
 	if n := counts[Same]; n > 0 {
 		other = append(other, fmt.Sprintf("%d rewritten with the same result", n))
 	}
-	if n := counts[Fixed]; n > 0 && counts[Fails]+counts[Empties] > 0 {
+	if n := counts[Fixed]; n > 0 && total(counts, Kind.broken) > 0 {
 		other = append(other, fmt.Sprintf("%d fixed", n))
 	}
 	if len(other) > 0 {
 		c.y += 24
-		c.text(left, c.y, "m", "start", "Other charts: "+strings.Join(other, ", "))
+		c.Text(left, c.y, "m", "start", "Other charts: "+strings.Join(other, ", "))
 	}
 	// Fixed charts are left to the summary line when broken ones need the room.
-	crowded := counts[Fails]+counts[Empties] > 0 && len(r.Changes) > maxShown
+	crowded := total(counts, Kind.broken) > 0 && len(r.Changes) > maxShown
 	var shown []Change
 	for _, ch := range r.Changes {
-		if ch.Kind < Same && (ch.Kind != Fixed || !crowded) {
+		if ch.Kind.shown() && (ch.Kind != Fixed || !crowded) {
 			shown = append(shown, ch)
 		}
 	}
 	if slices.ContainsFunc(shown[:min(len(shown), maxShown)], plotted) {
 		c.y += 20
 		c.rect(cardWidth-left-60, c.y-9, 10, 10, "old")
-		c.text(cardWidth-left, c.y, "m", "end", "today")
+		c.Text(cardWidth-left, c.y, "m", "end", "today")
 		c.rect(cardWidth-left-196, c.y-9, 10, 10, "new")
-		c.text(cardWidth-left-80, c.y, "m", "end", "with this change")
+		c.Text(cardWidth-left-80, c.y, "m", "end", "with this change")
 	}
 	for i, ch := range shown {
 		if i == maxShown {
@@ -90,10 +86,10 @@ func Card(r Report, o CardOptions) string {
 				rest = append(rest, s.Title)
 			}
 			c.y += 26
-			c.text(left, c.y, "m", "start", clip(fmt.Sprintf("and %d more: %s", len(rest), strings.Join(rest, ", ")), 120))
+			c.Text(left, c.y, "m", "start", svgcard.Clip(fmt.Sprintf("and %d more: %s", len(rest), strings.Join(rest, ", ")), 120))
 			break
 		}
-		c.change(ch, o)
+		c.change(ch)
 	}
 	for _, s := range []struct {
 		label, class string
@@ -101,15 +97,15 @@ func Card(r Report, o CardOptions) string {
 	}{{"Added: ", "m", r.Added}, {"Removed: ", "bad", r.Removed}} {
 		if len(s.list) > 0 {
 			c.y += 26
-			c.text(left, c.y, s.class, "start", clip(s.label+strings.Join(s.list, ", "), 118))
+			c.Text(left, c.y, s.class, "start", svgcard.Clip(s.label+strings.Join(s.list, ", "), 118))
 		}
 	}
 	c.y += 28
 	note := fmt.Sprintf("Both versions read %s to %s UTC.", r.Since.UTC().Format("Jan 2 15:04"), r.Until.UTC().Format("Jan 2 15:04"))
-	if c.lettered {
+	if c.names.used {
 		note += " Some facet values are replaced by letters."
 	}
-	c.text(left, c.y, "m", "start", note)
+	c.Text(left, c.y, "m", "start", note)
 	c.y += 16
 	out := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %.0f" width="%d" height="%.0f" role="img"><style>%s</style><rect width="100%%" height="100%%" fill="#fff"/>%s</svg>`+"\n",
 		cardWidth, c.y, cardWidth, c.y, cardStyle, c.String())
@@ -125,10 +121,10 @@ func Headline(r Report) string {
 		}
 		return fmt.Sprintf("%d charts %s", k, many)
 	}
-	changed := n[Measures] + n[Columns] + n[Numbers] + n[Blanks] + n[Labels]
+	changed, broken := total(n, Kind.changed), total(n, Kind.broken)
 	switch {
-	case n[Fails]+n[Empties] > 0:
-		return charts(n[Fails]+n[Empties], "stops showing data", "stop showing data")
+	case broken > 0:
+		return charts(broken, "stops showing data", "stop showing data")
 	case n[Fixed] > 0 && changed == 0:
 		return charts(n[Fixed], "that was empty now shows data", "that were empty now show data")
 	case changed > 0:
@@ -139,45 +135,82 @@ func Headline(r Report) string {
 	return "Nothing on the dashboard looks different"
 }
 
+// total adds up the charts whose kind is.
+func total(n map[Kind]int, is func(Kind) bool) int {
+	t := 0
+	for k, c := range n {
+		if is(k) {
+			t += c
+		}
+	}
+	return t
+}
+
 func class(k Kind) string {
-	switch k {
-	case Fails, Empties:
+	switch {
+	case k.broken():
 		return "bad"
-	case Fixed:
+	case k == Fixed:
 		return "good"
 	}
 	return "chg"
 }
 
-func (c *card) change(ch Change, o CardOptions) {
+func (c *card) change(ch Change) {
 	c.y += 14
 	fmt.Fprintf(c, `<line x1="%d" x2="%d" y1="%.0f" y2="%.0f" class="sep"/>`, left, cardWidth-left, c.y, c.y)
 	top := c.y + 8
-	c.text(left, top+18, "t", "start", clip(ch.Title, 44))
+	c.Text(left, top+18, "t", "start", svgcard.Clip(ch.Title, 44))
 	for i, l := range wrap(ch.Text, 40) {
-		c.text(left, top+40+float64(i)*18, class(ch.Kind), "start", l)
+		c.Text(left, top+40+float64(i)*18, class(ch.Kind), "start", l)
 	}
-	label := labeler(ch.Query, o.Hide, &c.lettered)
-	a, b := ch.Old, ch.New
+	oldLabel, label := c.names.of(ch.oldQuery), c.names.of(ch.newQuery)
+	a, b := ch.before, ch.after
 	height := 48.0
-	switch {
-	case ch.Kind == Fails:
-		c.text(plotLeft, top+18, "m", "start", clip(b.Failed, 80))
-	case a.series || b.series:
+	switch drawingOf(ch) {
+	case failure:
+		c.Text(plotLeft, top+18, "m", "start", svgcard.Clip(b.Failed, 80))
+	case lines:
 		height = c.lines(a, b, top)
-	case ch.Kind == Labels:
-		height = c.labels(a, b, label, top)
-	case ch.Kind == Measures || ch.Kind == Columns:
+	case labelPairs:
+		height = c.labels(a, b, oldLabel, label, top)
+	case columnLists:
 		height = c.columns(a, b, label, top)
-	default:
+	case bars:
 		height = c.bars(a, b, label, top)
 	}
 	c.y = top + math.Max(height, 48)
 }
 
+// drawing is how a change is drawn on the card.
+type drawing int
+
+const (
+	failure drawing = iota
+	lines
+	labelPairs
+	columnLists
+	bars
+)
+
+func drawingOf(ch Change) drawing {
+	switch {
+	case ch.Kind == Fails:
+		return failure
+	case ch.before.series || ch.after.series:
+		return lines
+	case ch.Kind == Labels:
+		return labelPairs
+	case ch.Kind == Measures || ch.Kind == Columns:
+		return columnLists
+	}
+	return bars
+}
+
 // plotted reports whether a change is drawn as bars or lines, which the legend explains.
 func plotted(ch Change) bool {
-	return ch.Kind != Fails && (ch.Old.series || ch.New.series || (ch.Kind != Labels && ch.Kind != Measures && ch.Kind != Columns))
+	d := drawingOf(ch)
+	return d == lines || d == bars
 }
 
 func (c *card) lines(a, b result, top float64) float64 {
@@ -209,9 +242,9 @@ func (c *card) lines(a, b result, top float64) float64 {
 		}
 		fmt.Fprintf(c, `<polyline points="%s" class="%s"/>`, strings.Join(pts, " "), s.class)
 	}
-	c.text(cardWidth-left, top-6, "m", "end", "max "+num(peak))
+	c.Text(cardWidth-left, top-6, "m", "end", "max "+num(peak))
 	if !a.series || a.empty() {
-		c.text(plotLeft, top-6, "m", "start", "today: "+nothing(a))
+		c.Text(plotLeft, top-6, "m", "start", "today: "+nothing(a))
 	}
 	return h + 16
 }
@@ -223,11 +256,11 @@ func nothing(r result) string {
 	return "no data"
 }
 
-func (c *card) labels(a, b result, label func([]string) string, top float64) float64 {
+func (c *card) labels(a, b result, oldLabel, label func([]string) string, top float64) float64 {
 	var pairs [][2]string
 	for i := range a.Rows {
 		if a.Rows[i].key() != b.Rows[i].key() {
-			pairs = append(pairs, [2]string{label(a.Rows[i].Facet), label(b.Rows[i].Facet)})
+			pairs = append(pairs, [2]string{oldLabel(a.Rows[i].Facet), label(b.Rows[i].Facet)})
 		}
 	}
 	if len(pairs) == 0 {
@@ -235,13 +268,13 @@ func (c *card) labels(a, b result, label func([]string) string, top float64) flo
 	}
 	y := top + 16
 	for _, p := range pairs[:min(len(pairs), 3)] {
-		c.text(plotLeft, y, "m", "start", clip(p[0], 30))
-		c.text(plotLeft+235, y, "m", "start", "→")
-		c.text(plotLeft+255, y, "", "start", clip(p[1], 45))
+		c.Text(plotLeft, y, "m", "start", svgcard.Clip(p[0], 30))
+		c.Text(plotLeft+235, y, "m", "start", "→")
+		c.Text(plotLeft+255, y, "", "start", svgcard.Clip(p[1], 45))
 		y += 20
 	}
 	if len(pairs) > 3 {
-		c.text(plotLeft, y, "m", "start", fmt.Sprintf("and %d more", len(pairs)-3))
+		c.Text(plotLeft, y, "m", "start", fmt.Sprintf("and %d more", len(pairs)-3))
 		y += 20
 	}
 	return y - top
@@ -250,19 +283,19 @@ func (c *card) labels(a, b result, label func([]string) string, top float64) flo
 func (c *card) columns(a, b result, label func([]string) string, top float64) float64 {
 	y := top + 16
 	if added := minus(b.All, a.All); len(added) > 0 {
-		c.text(plotLeft, y, "good", "start", clip("+ "+strings.Join(added, ", "), 70))
+		c.Text(plotLeft, y, "good", "start", svgcard.Clip("+ "+strings.Join(added, ", "), 70))
 		y += 22
 	}
 	if dropped := minus(a.All, b.All); len(dropped) > 0 {
-		c.text(plotLeft, y, "bad", "start", clip("− "+strings.Join(dropped, ", "), 70))
+		c.Text(plotLeft, y, "bad", "start", svgcard.Clip("− "+strings.Join(dropped, ", "), 70))
 		y += 22
 	}
 	var rows []string
 	for _, r := range b.Rows[:min(len(b.Rows), 4)] {
-		rows = append(rows, clip(label(r.Facet), 22))
+		rows = append(rows, svgcard.Clip(label(r.Facet), 22))
 	}
 	if len(rows) > 0 {
-		c.text(plotLeft, y, "m", "start", "rows: "+strings.Join(rows, ", "))
+		c.Text(plotLeft, y, "m", "start", "rows: "+strings.Join(rows, ", "))
 		y += 16
 	}
 	return y - top
@@ -317,16 +350,16 @@ func (c *card) bars(a, b result, label func([]string) string, top float64) float
 			}
 		}
 	}
-	c.text(cardWidth-left, top+14, "m", "end", clip(col, 50))
+	c.Text(cardWidth-left, top+14, "m", "end", svgcard.Clip(col, 50))
 	y := top + 22
 	width := float64(plotWidth - 330)
 	for _, k := range keys {
-		c.text(plotLeft, y+13, "m", "start", clip(label(k), 26))
+		c.Text(plotLeft, y+13, "m", "start", svgcard.Clip(label(k), 26))
 		for i, v := range []any{value(a.Rows, k), value(b.Rows, k)} {
 			f, _ := v.(float64)
 			c.rect(plotLeft+200, y+2+float64(i)*9, width*math.Abs(f)/peak, 7, []string{"old", "new"}[i])
 		}
-		c.text(cardWidth-left, y+18, "m", "end", show(value(a.Rows, k))+" → "+show(value(b.Rows, k)))
+		c.Text(cardWidth-left, y+18, "m", "end", show(value(a.Rows, k))+" → "+show(value(b.Rows, k)))
 		y += 24
 	}
 	return y - top
@@ -339,12 +372,23 @@ func show(v any) string {
 	return "blank"
 }
 
-// labeler returns how the card writes a row's facet values: as they are, or as the facet's name
-// and a letter when its name matches hide.
-func labeler(query string, hide *regexp.Regexp, used *bool) func([]string) string {
+// labeler writes a row's facet values: as they are, or as the facet's name and a letter when
+// any name of the facet matches hide. A value whose facet has no name it can read is replaced too,
+// so a query the parser misreads hides more, never less.
+type labeler struct {
+	hide    *regexp.Regexp
+	letters map[string]string
+	count   map[string]int
+	used    bool
+}
+
+func newLabeler(hide *regexp.Regexp) *labeler {
+	return &labeler{hide: hide, letters: map[string]string{}, count: map[string]int{}}
+}
+
+// of returns how to write the facet values of a result of query.
+func (l *labeler) of(query string) func([]string) string {
 	names := facetNames(query)
-	letters := map[string]string{}
-	count := map[string]int{}
 	return func(values []string) string {
 		if len(values) == 0 {
 			return "total"
@@ -352,59 +396,26 @@ func labeler(query string, hide *regexp.Regexp, used *bool) func([]string) strin
 		out := make([]string, len(values))
 		for i, v := range values {
 			out[i] = v
-			if hide == nil || i >= len(names) || !hide.MatchString(names[i]) || v == "(none)" {
+			if l.hide == nil || v == "(none)" {
 				continue
 			}
-			key := names[i] + "\x00" + v
-			if _, ok := letters[key]; !ok {
-				letters[key] = names[i] + " " + string(rune('A'+count[names[i]]%26))
-				count[names[i]]++
+			name, hidden := "facet", true
+			if i < len(names) && len(names[i]) > 0 {
+				name, hidden = names[i][0], slices.ContainsFunc(names[i], l.hide.MatchString)
 			}
-			out[i] = letters[key]
-			*used = true
+			if !hidden {
+				continue
+			}
+			key := name + "\x00" + v
+			if _, ok := l.letters[key]; !ok {
+				l.letters[key] = name + " " + string(rune('A'+l.count[name]%26))
+				l.count[name]++
+			}
+			out[i] = l.letters[key]
+			l.used = true
 		}
 		return strings.Join(out, ", ")
 	}
-}
-
-var facetClause = regexp.MustCompile(`(?is)\bFACET\b(.*?)(\bLIMIT\b|\bSINCE\b|\bUNTIL\b|\bTIMESERIES\b|\bCOMPARE\b|\bORDER\b|$)`)
-
-// facetNames returns the name of each FACET item: its alias, or the attribute without a prefix.
-func facetNames(query string) []string {
-	m := facetClause.FindStringSubmatch(query)
-	if m == nil {
-		return nil
-	}
-	var items []string
-	depth, cur := 0, ""
-	for _, r := range m[1] {
-		switch {
-		case r == '(' || r == '[':
-			depth++
-		case r == ')' || r == ']':
-			depth--
-		case r == ',' && depth == 0:
-			items, cur = append(items, cur), ""
-			continue
-		}
-		cur += string(r)
-	}
-	items = append(items, cur)
-	alias := regexp.MustCompile(`(?i)\bAS\s+['"` + "`" + `]?([^'"` + "`" + `]+)['"` + "`" + `]?\s*$`)
-	var out []string
-	for _, it := range items {
-		it = strings.TrimSpace(it)
-		if it == "" {
-			continue
-		}
-		if a := alias.FindStringSubmatch(it); a != nil {
-			out = append(out, strings.TrimSpace(a[1]))
-			continue
-		}
-		it = strings.Trim(it, "`")
-		out = append(out, it[strings.LastIndex(it, ".")+1:])
-	}
-	return out
 }
 
 func num(v float64) string {
@@ -424,13 +435,6 @@ func num(v float64) string {
 		return "~0"
 	}
 	return strconv.FormatFloat(v, 'g', 3, 64)
-}
-
-func clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
 }
 
 func wrap(s string, n int) []string {

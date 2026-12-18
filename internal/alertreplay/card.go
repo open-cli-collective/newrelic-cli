@@ -2,10 +2,11 @@ package alertreplay
 
 import (
 	"fmt"
-	"html"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/open-cli-collective/newrelic-cli/internal/svgcard"
 )
 
 const (
@@ -16,20 +17,16 @@ const (
 	maxNotes  = 6
 )
 
-const cardStyle = `text{font:14px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2328}
+const cardStyle = svgcard.BaseStyle + `
 .h{font-size:21px;font-weight:650}.n{font-size:14px;fill:#59636e}.b{font-weight:600}.m{font-size:12px;fill:#59636e}
 .grid{stroke:#e4e8ec}.limit{stroke:#9a6700;stroke-dasharray:5 4}.lane{fill:#f3f5f7}
 .open{fill:#cf222e}.warn{fill:#d4a72c}.miss{fill:none;stroke:#59636e;stroke-width:1.6;stroke-dasharray:3 2}.dot{fill:#8c959f}.hit{fill:#cf222e}
 .sep{stroke:#d1d9e0}`
 
 type card struct {
-	strings.Builder
+	svgcard.Canvas
 	y     float64
 	names map[string]string // what to write for each signal; nil writes its name
-}
-
-func (c *card) text(x, y float64, class, anchor, s string) {
-	fmt.Fprintf(c, `<text x="%.1f" y="%.1f" class="%s" text-anchor="%s">%s</text>`, x, y, class, anchor, html.EscapeString(s))
 }
 
 // CardOptions changes what a card shows.
@@ -42,7 +39,7 @@ func Card(changes []Change, o CardOptions) string {
 	c := &card{y: 14}
 	if len(changes) == 0 {
 		c.y += 26
-		c.text(24, c.y, "h", "start", "No condition changed what it does")
+		c.Text(24, c.y, "h", "start", "No condition changed what it does")
 	}
 	for i, ch := range changes {
 		if i > 0 {
@@ -75,14 +72,14 @@ func (c *card) signal(name string) string {
 
 func (c *card) change(ch Change) {
 	c.y += 26
-	c.text(24, c.y, "h", "start", clip(ch.Headline(), 86))
+	c.Text(24, c.y, "h", "start", svgcard.Clip(ch.Headline(), 86))
 	c.y += 22
-	c.text(24, c.y, "n", "start", clip(ch.Name, 125))
+	c.Text(24, c.y, "n", "start", svgcard.Clip(ch.Name, 125))
 	c.y += 10
 	if ch.Before.Condition != nil && ch.After.Condition != nil {
 		for _, d := range Differences(*ch.Before.Condition, *ch.After.Condition) {
 			c.y += 20
-			c.text(24, c.y, "", "start", "• "+clip(d, 130))
+			c.Text(24, c.y, "", "start", "• "+svgcard.Clip(d, 130))
 		}
 		c.y += 8
 	}
@@ -93,7 +90,7 @@ func (c *card) change(ch Change) {
 	for _, name := range names[:min(len(names), maxRows)] {
 		if name != "" {
 			c.y += 26
-			c.text(24, c.y, "b", "start", clip(c.signal(name), 110))
+			c.Text(24, c.y, "b", "start", svgcard.Clip(c.signal(name), 110))
 		}
 		for _, side := range []struct {
 			label string
@@ -113,7 +110,7 @@ func (c *card) change(ch Change) {
 	}
 	if extra := len(names) - maxRows; extra > 0 {
 		c.y += 20
-		c.text(24, c.y, "m", "start", fmt.Sprintf("%d more signals opened and are not drawn", extra))
+		c.Text(24, c.y, "m", "start", fmt.Sprintf("%d more signals opened and are not drawn", extra))
 	}
 	c.notes(ch)
 }
@@ -157,7 +154,7 @@ func (ch Change) x(t int64) float64 {
 
 func (c *card) lane(ch Change, label, name string, v Version) {
 	c.y += 8
-	c.text(plotLeft-12, c.y+14, "m", "end", label)
+	c.Text(plotLeft-12, c.y+14, "m", "end", label)
 	fmt.Fprintf(c, `<rect x="%d" y="%.1f" width="%d" height="20" rx="3" class="lane"/>`, plotLeft, c.y, plotRight-plotLeft)
 	c.marks(ch, name, v, c.y+2, 16)
 	c.y += 20
@@ -212,8 +209,8 @@ func (c *card) values(ch Change, label, name string, v Version) {
 	y := func(val float64) float64 { return top + 6 + (hi-val)/(hi-lo)*(height-12) }
 	fmt.Fprintf(c, `<rect x="%d" y="%.1f" width="%d" height="%.1f" rx="3" class="lane"/>`, plotLeft, top, plotRight-plotLeft, height)
 	fmt.Fprintf(c, `<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" class="limit"/>`, plotLeft, plotRight, y(term.Threshold), y(term.Threshold))
-	c.text(24, top+16, "b", "start", label)
-	c.text(24, top+34, "m", "start", "opens "+clip(term.text(*v.Condition), 26))
+	c.Text(24, top+16, "b", "start", label)
+	c.Text(24, top+34, "m", "start", "opens "+svgcard.Clip(term.text(*v.Condition), 26))
 	for _, p := range thin(ws, ch, operators[term.Operator], term.Threshold) {
 		class, r := "dot", 2.0
 		if operators[term.Operator](p.Value, term.Threshold) {
@@ -225,7 +222,7 @@ func (c *card) values(ch Change, label, name string, v Version) {
 	if n := opened(v, name); n > 0 {
 		outcome = "opened " + times(n)
 	}
-	c.text(24, top+52, "m", "start", outcome)
+	c.Text(24, top+52, "m", "start", outcome)
 	c.y = top + height + 4
 	c.marks(ch, name, v, c.y, 12)
 	c.labels(ch, name, v, c.y+11)
@@ -269,9 +266,9 @@ func (c *card) labels(ch Change, name string, v Version, y float64) {
 	for i, m := range marks {
 		switch {
 		case m.to+width < plotRight && (i+1 == len(marks) || m.to+width < marks[i+1].from):
-			c.text(m.to+5, y, "m", "start", m.text)
+			c.Text(m.to+5, y, "m", "start", m.text)
 		case i == 0 && m.from-width > plotLeft:
-			c.text(m.from-5, y, "m", "end", m.text)
+			c.Text(m.from-5, y, "m", "end", m.text)
 		}
 	}
 }
@@ -330,12 +327,12 @@ func (c *card) axis(ch Change) {
 	c.y += 18
 	for t := ch.Since.UTC().Truncate(24 * time.Hour); t.Before(ch.Until); t = t.Add(step) {
 		if x := ch.x(t.Unix()); !t.Before(ch.Since) && x < plotRight-20 {
-			c.text(x, c.y, "m", "middle", t.Format(layout))
+			c.Text(x, c.y, "m", "middle", t.Format(layout))
 		}
 	}
 	if !ch.FirstData.IsZero() && ch.FirstData.Sub(ch.Since) > span/10 {
 		c.y += 18
-		c.text(plotLeft, c.y, "m", "start", "No data before "+ch.FirstData.Format("Jan 2 15:04")+" UTC")
+		c.Text(plotLeft, c.y, "m", "start", "No data before "+ch.FirstData.Format("Jan 2 15:04")+" UTC")
 	}
 }
 
@@ -344,7 +341,7 @@ func (c *card) notes(ch Change) {
 	line := func(i Incident, what string) string {
 		who := ""
 		if i.Signal != "" {
-			who = clip(c.signal(i.Signal), 50) + ": "
+			who = svgcard.Clip(c.signal(i.Signal), 50) + ": "
 		}
 		why := "value " + Num(i.Value)
 		if i.Lost {
@@ -366,10 +363,10 @@ func (c *card) notes(ch Change) {
 	for n, l := range lines {
 		c.y += 20
 		if n == maxNotes {
-			c.text(24, c.y, "m", "start", fmt.Sprintf("and %d more", len(lines)-maxNotes))
+			c.Text(24, c.y, "m", "start", fmt.Sprintf("and %d more", len(lines)-maxNotes))
 			break
 		}
-		c.text(24, c.y, "", "start", l)
+		c.Text(24, c.y, "", "start", l)
 	}
 	for _, s := range []struct {
 		label string
@@ -377,16 +374,9 @@ func (c *card) notes(ch Change) {
 	}{{"Today's version", ch.Before}, {"The new version", ch.After}} {
 		if n := len(s.v.Result.Missed); n > 0 {
 			c.y += 20
-			c.text(24, c.y, "", "start", fmt.Sprintf("%s misses %d: over the limit, but no later event came for that signal, so it was never judged", s.label, n))
+			c.Text(24, c.y, "", "start", fmt.Sprintf("%s misses %d: over the limit, but no later event came for that signal, so it was never judged", s.label, n))
 		}
 	}
 }
 
 func stamp(t int64) string { return time.Unix(t, 0).UTC().Format("Jan 2 15:04") + " UTC" }
-
-func clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
-}

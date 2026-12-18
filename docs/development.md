@@ -25,7 +25,7 @@ make install    # move nrq to /usr/local/bin
 make clean      # remove local build artifacts
 ```
 
-On macOS outside CI, `make build` signs `nrq` with your Apple Development certificate as `org.open-cli-collective.nrq`, so a rebuilt binary keeps its own Keychain access (native reads, writes and deletes) instead of asking again. Set `LOCAL_CODESIGN=0` to skip it or `LOCAL_CODESIGN_IDENTITY` to pick a certificate by name or SHA-1 when you have several. A signed build inherits the Keychain grant you gave earlier builds, so build a branch you have not reviewed with plain `go build`, which never signs; `LOCAL_CODESIGN=0 make build` also skips signing, but only a Makefile you trust honors it. See cli-common [distribution.md](https://github.com/open-cli-collective/cli-common/blob/main/docs/distribution.md).
+On macOS outside CI, `make build` signs `nrq` with your Apple Development certificate as `org.open-cli-collective.nrq`, so a rebuilt binary keeps its own Keychain access (native reads, writes and deletes) instead of asking again. Set `LOCAL_CODESIGN=0` to skip it or `LOCAL_CODESIGN_IDENTITY` to pick a certificate by name or SHA-1 when you have several. A signed build inherits the Keychain grant you gave earlier builds, so build a branch you have not reviewed with `go build -tags=keyring_no1password,keyring_nopassage -o nrq ./cmd/nrq`, which uses the Makefile's build tags but never signs (its version reads as the default); `LOCAL_CODESIGN=0 make build` also skips signing, but only a Makefile you trust honors it. See cli-common [distribution.md](https://github.com/open-cli-collective/cli-common/blob/main/docs/distribution.md).
 
 ## Repo Structure
 

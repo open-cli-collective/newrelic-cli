@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data** and shows when each would have opened. `--svg` draws the result, and
   `--hide-signal-names` numbers the signals in it instead of naming them.
 
+### Fixed
+
+- **`dashboards compare` names a chart whose rewrite only drops or adds rows**
+  ("Drops 7 rows") instead of "Numbers change", and the image draws those rows
+  first.
+
 ### Security
 
 - **`keys get` and `keys create` no longer print a key's value by default.**

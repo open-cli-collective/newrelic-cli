@@ -258,6 +258,11 @@ func judge(a, b result) (Kind, string) {
 		s := strings.Join(parts, ", ")
 		return Columns, strings.ToUpper(s[:1]) + s[1:]
 	}
+	if differing(a, b) == nil {
+		if text := rowChange(len(onlyIn(a, b)), len(onlyIn(b, a))); text != "" {
+			return Numbers, text
+		}
+	}
 	if len(a.Rows) == len(b.Rows) {
 		changed := differing(a, b)
 		blank := len(changed) > 0
@@ -274,6 +279,34 @@ func judge(a, b result) (Kind, string) {
 		}
 	}
 	return Numbers, "Numbers change"
+}
+
+// rowChange says how the rows changed when the rows both versions have show the same numbers.
+func rowChange(dropped, added int) string {
+	switch {
+	case dropped > 0 && added > 0:
+		return "Shows other rows"
+	case dropped > 0:
+		return plural(dropped, "Drops a row", fmt.Sprintf("Drops %d rows", dropped))
+	case added > 0:
+		return plural(added, "Adds a row", fmt.Sprintf("Adds %d rows", added))
+	}
+	return ""
+}
+
+// onlyIn returns the facet values of the rows a has and b does not.
+func onlyIn(a, b result) [][]string {
+	in := map[string]bool{}
+	for _, r := range b.Rows {
+		in[r.key()] = true
+	}
+	var out [][]string
+	for _, r := range a.Rows {
+		if !in[r.key()] {
+			out = append(out, r.Facet)
+		}
+	}
+	return out
 }
 
 func plural(n int, one, many string) string {

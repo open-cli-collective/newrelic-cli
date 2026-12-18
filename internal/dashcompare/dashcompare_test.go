@@ -130,6 +130,16 @@ func TestJudge(t *testing.T) {
 		got, _ := judge(shape(rows(t, pair[0])), shape(rows(t, pair[1])))
 		assert.Equal(t, want, got, pair)
 	}
+	for want, pair := range map[string][2]string{
+		"Drops 2 rows":     {`{"results":[{"facet":"a","n":3},{"facet":"b","n":2},{"facet":"c","n":1}]}`, `{"results":[{"facet":"a","n":3}]}`},
+		"Adds a row":       {`{"results":[{"facet":"a","n":3}]}`, `{"results":[{"facet":"a","n":3},{"facet":"b","n":2}]}`},
+		"Shows other rows": {`{"results":[{"facet":"a","n":3},{"facet":"b","n":2}]}`, `{"results":[{"facet":"a","n":3},{"facet":"c","n":1}]}`},
+		"Numbers change":   {`{"results":[{"facet":"a","n":3},{"facet":"b","n":2}]}`, `{"results":[{"facet":"a","n":4}]}`},
+	} {
+		got, text := judge(shape(rows(t, pair[0])), shape(rows(t, pair[1])))
+		assert.Equal(t, Numbers, got, pair)
+		assert.Equal(t, want, text, pair)
+	}
 	got, _ := judge(result{Failed: "x"}, result{Failed: "y"})
 	assert.Equal(t, BothFail, got)
 	got, text := judge(result{}, result{Failed: "y"})
@@ -270,6 +280,14 @@ func TestCard(t *testing.T) {
 	assert.Contains(t, svg, ">Declined payments<")
 	assert.Contains(t, svg, "Was empty, now shows data")
 	assert.Contains(t, svg, "Added: Refund value")
+
+	dropped := Report{Changes: []Change{{Title: "By store", Kind: Numbers, Text: "Drops 2 rows",
+		before: shape(rows(t, `{"results":[{"facet":"a","n":9},{"facet":"b","n":8},{"facet":"c","n":7},{"facet":"d","n":6},{"facet":"x","n":2},{"facet":"y","n":1}]}`)),
+		after:  shape(rows(t, `{"results":[{"facet":"a","n":9},{"facet":"b","n":8},{"facet":"c","n":7},{"facet":"d","n":6}]}`))}}}
+	card := Card(dropped, CardOptions{})
+	assert.Contains(t, card, "2 → no row", "a dropped row is drawn before the rows that did not change")
+	assert.Contains(t, card, "1 → no row")
+	assert.Less(t, strings.Index(card, "→ no row"), strings.Index(card, ">a<"), "dropped rows come before the rows both versions have")
 	assert.NotContains(t, svg, "their own SINCE")
 	r.Changes[0].newQuery += " SINCE 1 day ago"
 	assert.Contains(t, Card(r, CardOptions{}), "Charts with their own SINCE keep it.")

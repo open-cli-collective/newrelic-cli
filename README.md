@@ -488,7 +488,7 @@ query changed are run, once per version, over the last 7 days unless
 `--since` and `--until` say otherwise; a chart with its own `SINCE` keeps it
 and ends at `--until`. Only a chart's first query is compared. Each chart gets
 one result: it fails, shows nothing anymore, now measures something else, adds
-or drops columns, shows different numbers, shows blanks where it showed 0,
+or drops columns, drops or adds rows, shows different numbers, shows blanks where it showed 0,
 shows the same numbers under new labels, or was empty and now shows data. A
 rewritten query can also give the same result, be empty both times, or fail
 both times, and a query that gains or loses `TIMESERIES` reads "Now drawn

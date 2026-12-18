@@ -339,6 +339,13 @@ func (c *card) bars(a, b result, label func([]string) string, top float64) float
 			keys = append(keys, d.Facet)
 		}
 	}
+	// Then the rows only one version has, so a change that drops or adds rows draws them.
+	for _, k := range append(onlyIn(a, b), onlyIn(b, a)...) {
+		if !seen[strings.Join(k, "\x00")] {
+			seen[strings.Join(k, "\x00")] = true
+			keys = append(keys, k)
+		}
+	}
 	for _, r := range b.Rows {
 		if !seen[r.key()] {
 			seen[r.key()] = true
@@ -352,7 +359,7 @@ func (c *card) bars(a, b result, label func([]string) string, top float64) float
 				return r.Values[col]
 			}
 		}
-		return nil
+		return noRow{}
 	}
 	peak := 1e-9
 	for _, k := range keys {
@@ -377,9 +384,15 @@ func (c *card) bars(a, b result, label func([]string) string, top float64) float
 	return y - top
 }
 
+// noRow stands for the value of a row a version does not have.
+type noRow struct{}
+
 func show(v any) string {
 	if f, ok := v.(float64); ok {
 		return num(f)
+	}
+	if _, ok := v.(noRow); ok {
+		return "no row"
 	}
 	return "blank"
 }

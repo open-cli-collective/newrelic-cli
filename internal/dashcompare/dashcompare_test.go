@@ -282,11 +282,12 @@ func TestCard(t *testing.T) {
 	assert.Contains(t, svg, "Added: Refund value")
 
 	dropped := Report{Changes: []Change{{Title: "By store", Kind: Numbers, Text: "Drops 2 rows",
-		before: shape(rows(t, `{"results":[{"facet":"a","n":3},{"facet":"b","n":2},{"facet":"c","n":1}]}`)),
-		after:  shape(rows(t, `{"results":[{"facet":"a","n":3}]}`))}}}
+		before: shape(rows(t, `{"results":[{"facet":"a","n":9},{"facet":"b","n":8},{"facet":"c","n":7},{"facet":"d","n":6},{"facet":"x","n":2},{"facet":"y","n":1}]}`)),
+		after:  shape(rows(t, `{"results":[{"facet":"a","n":9},{"facet":"b","n":8},{"facet":"c","n":7},{"facet":"d","n":6}]}`))}}}
 	card := Card(dropped, CardOptions{})
 	assert.Contains(t, card, "2 → no row", "a dropped row is drawn before the rows that did not change")
 	assert.Contains(t, card, "1 → no row")
+	assert.Less(t, strings.Index(card, "→ no row"), strings.Index(card, ">a<"), "dropped rows come before the rows both versions have")
 	assert.NotContains(t, svg, "their own SINCE")
 	r.Changes[0].newQuery += " SINCE 1 day ago"
 	assert.Contains(t, Card(r, CardOptions{}), "Charts with their own SINCE keep it.")

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/open-cli-collective/newrelic-cli/internal/nrql"
 )
 
 // maxQueries bounds how much history one version of one condition may read, not counting the extra
@@ -185,7 +187,7 @@ func sameBehavior(a, b Condition) bool {
 				c.Terms[i].Threshold, c.Terms[i].Operator = 0, "no threshold" // NaN never equals itself
 			}
 		}
-		c.NRQL.Query = normalizeQuery(c.NRQL.Query)
+		c.NRQL.Query = nrql.Normalize(c.NRQL.Query)
 		return c
 	}
 	return reflect.DeepEqual(behavior(a), behavior(b))
@@ -201,7 +203,7 @@ func Differences(a, b Condition) []string {
 	}
 	onOff := map[bool]string{true: "on", false: "off"}
 	add("Condition", onOff[a.enabled()], onOff[b.enabled()])
-	if normalizeQuery(a.NRQL.Query) != normalizeQuery(b.NRQL.Query) {
+	if nrql.Normalize(a.NRQL.Query) != nrql.Normalize(b.NRQL.Query) {
 		out = append(out, "Query changed")
 	}
 	add("Type", a.Type, b.Type)

@@ -161,6 +161,8 @@ func TestPeriod(t *testing.T) {
 		{"SELECT count(*) FROM Log UNTIL 1 hour ago SINCE 1 day ago", "SELECT count(*) FROM Log SINCE 1 day ago UNTIL 2000"},
 		{"SELECT count(*) FROM Log WHERE message LIKE '%since%'", "SELECT count(*) FROM Log WHERE message LIKE '%since%' SINCE 1000 UNTIL 2000"},
 		{"SELECT filter(count(*), WHERE a = 1) FROM Log UNTIL now WHERE b = 'x  y'", "SELECT filter(count(*), WHERE a = 1) FROM Log WHERE b = 'x  y' SINCE 1000 UNTIL 2000"},
+		{`SELECT count(*) FROM Log WHERE m LIKE '%can\'t%' SINCE 1 day ago UNTIL 1 hour ago`, `SELECT count(*) FROM Log WHERE m LIKE '%can\'t%' SINCE 1 day ago UNTIL 2000`},
+		{"SELECT count(*) FROM Log -- don't\nSINCE 1 day ago", "SELECT count(*) FROM Log -- don't\nSINCE 1 day ago UNTIL 2000"},
 	} {
 		assert.Equal(t, c.want, Period(c.in, since, until), c.in)
 	}
@@ -189,11 +191,30 @@ func TestFacetNames(t *testing.T) {
 		{"SELECT count(*) FROM Log FACET fi EXTRAPOLATE", [][]string{{"fi"}}},
 		{"SELECT count(*) FROM Log FACET customerName AS 'Name' LIMIT 5", [][]string{{"Name", "customerName"}}},
 		{"SELECT count(*) FROM Log WHERE message = 'no FACET here' FACET fi", [][]string{{"fi"}}},
-		{"SELECT count(*) FROM Log FACET CASES(WHERE a = 1 AS 'one', WHERE a = 2 AS 'two')", [][]string{nil}},
+		{"SELECT count(*) FROM Log FACET CASES(WHERE a = 1 AS 'one', WHERE a = 2 AS 'two')", [][]string{{"cases"}}},
+		{"SELECT count(*) FROM Log FACET capture(host, r'(?P<env>[a-z]+)')", [][]string{nil}},
 		{"SELECT count(*) FROM Log", nil},
+		{`SELECT count(*) FROM Log WHERE m = 'it\'s' FACET fi`, [][]string{{"fi"}}},
+		{"SELECT count(*) FROM Log FACET {{groupBy}}", [][]string{nil}},
 	} {
 		assert.Equal(t, c.want, facetNames(c.q), c.q)
 	}
+}
+
+func TestAVariableFacetIsNamedByItsDefault(t *testing.T) {
+	d := Dashboard{Variables: []Variable{{Name: "groupBy", ReplacementStrategy: "IDENTIFIER"}, {Name: "who", ReplacementStrategy: "STRING"}}}
+	for i, v := range []string{"tenantId", "O'Brien"} {
+		d.Variables[i].DefaultValues = append(d.Variables[i].DefaultValues, struct {
+			Value struct {
+				String string `json:"string"`
+			} `json:"value"`
+		}{})
+		d.Variables[i].DefaultValues[0].Value.String = v
+	}
+	q := d.fill("SELECT count(*) FROM Log WHERE who = {{who}} FACET {{groupBy}} SINCE 1 day ago")
+	assert.Equal(t, [][]string{{"tenantId"}}, facetNames(q))
+	assert.Equal(t, "tenantId A", newLabeler(regexp.MustCompile(`(?i)^tenantid$`)).of(q)([]string{"acme"}))
+	assert.Equal(t, `SELECT count(*) FROM Log WHERE who = 'O\'Brien' FACET tenantId SINCE 1 day ago UNTIL 2000`, Period(q, time.UnixMilli(1000), time.UnixMilli(2000)))
 }
 
 func TestLabelerHidesMatchingFacetsAndWhatItCannotName(t *testing.T) {
@@ -232,6 +253,9 @@ func TestCard(t *testing.T) {
 	assert.Contains(t, svg, ">Declined payments<")
 	assert.Contains(t, svg, "Was empty, now shows data")
 	assert.Contains(t, svg, "Added: Refund value")
+	assert.NotContains(t, svg, "their own SINCE")
+	r.Changes[0].newQuery += " SINCE 1 day ago"
+	assert.Contains(t, Card(r, CardOptions{}), "Charts with their own SINCE keep it.")
 
 	r.Changes[0].Kind, r.Changes[0].Text = Numbers, "Numbers change"
 	r.Changes[0].after.Rows[0].Values["Declines"] = 9.0

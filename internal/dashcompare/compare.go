@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/open-cli-collective/newrelic-cli/api"
+	"github.com/open-cli-collective/newrelic-cli/internal/nrql"
 )
 
 // Querier runs NRQL.
@@ -28,7 +29,7 @@ type Change struct {
 	Page, Title string
 	Kind        Kind
 	Text        string // what the change does, in a few words
-	// The queries and what they returned; each query's FACET names its own result's facet values.
+	// The queries as run, and what they returned; each query's FACET names its own result's facet values.
 	oldQuery, newQuery string
 	before, after      result
 }
@@ -114,7 +115,7 @@ func Compare(q Querier, before, after Dashboard, o Options) (Report, error) {
 }
 
 func compareChart(q Querier, before, after Dashboard, p [2]chart, o Options) (Change, error) {
-	c := Change{Page: p[1].Page, Title: p[1].name(), oldQuery: p[0].query(), newQuery: p[1].query()}
+	c := Change{Page: p[1].Page, Title: p[1].name(), oldQuery: before.fill(p[0].query()), newQuery: after.fill(p[1].query())}
 	run := func(d Dashboard, w chart) (result, error) {
 		for _, nq := range w.RawConfiguration.NRQLQueries {
 			if nq.AccountID != 0 && o.Account != 0 && nq.AccountID != o.Account {
@@ -147,13 +148,13 @@ func compareChart(q Querier, before, after Dashboard, p [2]chart, o Options) (Ch
 func Period(q string, since, until time.Time) string {
 	var b strings.Builder
 	last, hasSince := 0, false
-	for _, c := range clauses(q) {
-		switch c.word {
+	for _, c := range nrql.Clauses(q) {
+		switch c.Word {
 		case "SINCE":
 			hasSince = true
 		case "UNTIL":
-			b.WriteString(q[last:c.start])
-			last = c.end
+			b.WriteString(q[last:c.Start])
+			last = c.End
 		}
 	}
 	b.WriteString(q[last:])

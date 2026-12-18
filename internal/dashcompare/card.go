@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/open-cli-collective/newrelic-cli/internal/nrql"
+
 	"github.com/open-cli-collective/newrelic-cli/internal/svgcard"
 )
 
@@ -102,6 +104,9 @@ func Card(r Report, o CardOptions) string {
 	}
 	c.y += 28
 	note := fmt.Sprintf("Both versions read %s to %s UTC.", r.Since.UTC().Format("Jan 2 15:04"), r.Until.UTC().Format("Jan 2 15:04"))
+	if slices.ContainsFunc(shown, ownSince) {
+		note += " Charts with their own SINCE keep it."
+	}
 	if c.names.used {
 		note += " Some facet values are replaced by letters."
 	}
@@ -180,6 +185,13 @@ func (c *card) change(ch Change) {
 		height = c.bars(a, b, label, top)
 	}
 	c.y = top + math.Max(height, 48)
+}
+
+// ownSince reports whether either version of a chart's query sets its own SINCE.
+func ownSince(ch Change) bool {
+	return slices.ContainsFunc([]string{ch.oldQuery, ch.newQuery}, func(q string) bool {
+		return slices.ContainsFunc(nrql.Clauses(q), func(c nrql.Clause) bool { return c.Word == "SINCE" })
+	})
 }
 
 // drawing is how a change is drawn on the card.

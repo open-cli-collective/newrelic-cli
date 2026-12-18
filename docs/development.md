@@ -38,6 +38,7 @@ newrelic-cli/
 │   ├── config/   # non-secret config
 │   ├── dashcompare/ # runs two versions of a dashboard's queries and compares the results
 │   ├── keychain/ # cli-common credstore adapter and legacy migration
+│   ├── nrql/     # reads NRQL: quoted text, comments, keywords, clauses
 │   ├── outfile/  # checks an output file can be written before slow work starts
 │   ├── runfeed/  # ends a command's status feed when a signal stops it
 │   ├── secretout/ # where a command sends a secret value it returns
@@ -146,8 +147,10 @@ charts of both versions (widget id, then page and title, then title, then an
 identical query, then a similar query on the same page), `Compare` runs each
 changed chart's first query in both versions over one period, `shape` reduces
 the results to rows or one time series, `judge` names what changed, and
-`Card` draws it. `clauses` splits a query at its clause keywords outside
-quotes and brackets; `Period` and `facetNames` both read queries through it.
+`Card` draws it. `Period` and `facetNames` read queries through
+`internal/nrql`, which `internal/alertreplay` uses too: it skips quoted text
+(with backslash escapes) and comments, and splits a query into clauses and a
+clause into items. Labels come from the queries as run, with variables filled.
 `--hide` letters every facet value whose names match, and also every value
 whose facet it cannot name, so a query it misreads hides more rather than
 less. A query New Relic rejects is a failing chart; any other error

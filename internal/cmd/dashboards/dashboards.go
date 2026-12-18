@@ -33,6 +33,7 @@ NEWRELIC_CLI_NO_AS_CODE_NOTICE=1 to hide the note.`,
 	dashboardsCmd.AddCommand(newCreateCmd(opts))
 	dashboardsCmd.AddCommand(newUpdateCmd(opts))
 	dashboardsCmd.AddCommand(newDeleteCmd(opts))
+	dashboardsCmd.AddCommand(newCompareCmd(opts))
 
 	rootCmd.AddCommand(dashboardsCmd)
 }

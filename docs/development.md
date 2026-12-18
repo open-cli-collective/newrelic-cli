@@ -133,6 +133,17 @@ Source of truth: https://github.com/open-cli-collective/cli-common/blob/main/doc
 Local convenience copy, if present: `../cli-common/docs/output-and-rendering.md`
 ```
 
+## Dashboard Comparison
+
+`nrq dashboards compare` runs `internal/dashcompare`: `pair` matches the
+charts of both versions (widget id, then page and title, then title, then an
+identical query, then a similar query on the same page), `Compare` runs each
+changed chart's first query in both versions over one period, `shape` reduces
+the results to rows or one time series, `judge` names what changed, and
+`Card` draws it. A query New Relic rejects is a failing chart; any other error
+stops the command. Values within 1% count as equal, because New Relic
+estimates percentiles and unique counts.
+
 ## Alert Replay
 
 `nrq alerts compare` runs `internal/alertreplay`: `Fetch` reads each aggregation

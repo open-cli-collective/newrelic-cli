@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	statusfeed "github.com/piekstra/status-feed"
@@ -15,6 +13,8 @@ import (
 	"github.com/open-cli-collective/newrelic-cli/internal/alertreplay"
 	"github.com/open-cli-collective/newrelic-cli/internal/cmd/root"
 	"github.com/open-cli-collective/newrelic-cli/internal/exitcode"
+	"github.com/open-cli-collective/newrelic-cli/internal/outfile"
+	"github.com/open-cli-collective/newrelic-cli/internal/runfeed"
 	"github.com/open-cli-collective/newrelic-cli/internal/version"
 )
 
@@ -85,7 +85,7 @@ func runCompare(o *compareOptions, oldPath, newPath string) error {
 	if !since.Before(until) {
 		return fmt.Errorf("--since must be before --until")
 	}
-	if err := checkWritable(o.svg); err != nil {
+	if err := outfile.CheckWritable(o.svg); err != nil {
 		return fmt.Errorf("cannot write --svg: %w", err)
 	}
 	client, err := o.APIClient()
@@ -104,7 +104,7 @@ func (o *compareOptions) compare(client *api.Client, before, after []alertreplay
 	if err != nil {
 		return err
 	}
-	defer endOnSignal(run)()
+	defer runfeed.EndOnSignal(run)()
 	changes, err := alertreplay.Compare(client, before, after, alertreplay.Options{Account: account, Since: since, Until: until, Step: func(n, of int) {
 		_ = run.Status(statusfeed.Record{State: statusfeed.Working, Progress: statusfeed.Percent(n-1, of), Msg: fmt.Sprintf("Replaying condition %d of %d", n, of)})
 	}})
@@ -121,33 +121,6 @@ func (o *compareOptions) compare(client *api.Client, before, after []alertreplay
 		err = endErr
 	}
 	return err
-}
-
-// endOnSignal ends the feed as interrupted when the process is told to stop. The returned function
-// stops listening.
-func endOnSignal(run *statusfeed.Run) func() {
-	signals, done := make(chan os.Signal, 1), make(chan struct{})
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		select {
-		case s := <-signals:
-			os.Exit(endInterrupted(run, s))
-		case <-done:
-		}
-	}()
-	return func() {
-		signal.Stop(signals)
-		close(done)
-	}
-}
-
-func endInterrupted(run *statusfeed.Run, s os.Signal) int {
-	code := 128 + int(syscall.SIGINT)
-	if s == syscall.SIGTERM {
-		code = 128 + int(syscall.SIGTERM)
-	}
-	_ = run.End(statusfeed.End{Exit: code, State: statusfeed.Idle, Msg: "Interrupted"})
-	return code
 }
 
 func (o *compareOptions) show(changes []alertreplay.Change) error {
@@ -181,22 +154,6 @@ func (o *compareOptions) table(changes []alertreplay.Change) error {
 		}
 	}
 	return o.View().Render([]string{"CONDITION", "OLD OPENS", "NEW OPENS", "ONLY OLD", "ONLY NEW", "SINCE", "UNTIL", "FIRST DATA", "RESULT"}, rows)
-}
-
-// checkWritable fails when a file cannot be written, and leaves the file as it was.
-func checkWritable(path string) error {
-	if path == "" {
-		return nil
-	}
-	_, statErr := os.Stat(path)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
-	if err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil || statErr == nil {
-		return err
-	}
-	return os.Remove(path)
 }
 
 func (o *compareOptions) draw(changes []alertreplay.Change) error {

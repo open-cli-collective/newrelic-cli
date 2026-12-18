@@ -1,0 +1,210 @@
+package dashcompare
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/open-cli-collective/newrelic-cli/api"
+)
+
+// fakeNRDB answers each query with the fixture whose key the query contains.
+type fakeNRDB struct {
+	answers map[string]string // query substring -> fixture file
+	err     map[string]error
+	mu      sync.Mutex
+	queries []string
+}
+
+func (f *fakeNRDB) QueryLongNRQL(q string) (*api.NRQLResult, error) {
+	f.mu.Lock()
+	f.queries = append(f.queries, q)
+	f.mu.Unlock()
+	for k, err := range f.err {
+		if strings.Contains(q, k) {
+			return nil, err
+		}
+	}
+	for k, file := range f.answers {
+		if strings.Contains(q, k) {
+			data, err := os.ReadFile("testdata/" + file)
+			if err != nil {
+				return nil, err
+			}
+			var r api.NRQLResult
+			return &r, json.Unmarshal(data, &r)
+		}
+	}
+	return &api.NRQLResult{}, nil
+}
+
+func load(t *testing.T, name string) Dashboard {
+	t.Helper()
+	d, err := Load("testdata/" + name)
+	require.NoError(t, err)
+	return d
+}
+
+func rows(t *testing.T, text string) []map[string]any {
+	t.Helper()
+	var r api.NRQLResult
+	require.NoError(t, json.Unmarshal([]byte(text), &r))
+	return r.Results
+}
+
+func TestCompareRunsOnlyChangedQueries(t *testing.T) {
+	db := &fakeNRDB{answers: map[string]string{
+		"FROM Order TIMESERIES": "orders-old.json", "FROM OrderPlaced": "orders-new.json",
+		"AS 'Declines'": "declines-old.json", "AS 'Declined payments'": "declines-new.json",
+	}}
+	r, err := Compare(db, load(t, "old.json"), load(t, "new.json"), Options{Account: 1, Since: time.Unix(0, 0), Until: time.Unix(7200, 0)})
+	require.NoError(t, err)
+	assert.Len(t, db.queries, 4, "Refunds did not change, so it is not run")
+	require.Len(t, r.Changes, 2)
+	assert.Equal(t, Labels, r.Changes[0].Kind, "worst first")
+	assert.Equal(t, Fixed, r.Changes[1].Kind)
+	assert.Equal(t, []string{"Refund value"}, r.Added)
+	assert.Equal(t, []string{"Notes"}, r.Removed)
+	assert.Equal(t, "1 chart shows different results", Headline(r))
+}
+
+func TestARejectedQueryIsAFailingChartAndOtherErrorsStop(t *testing.T) {
+	old, fresh := load(t, "old.json"), load(t, "new.json")
+	rejected := &api.GraphQLError{Message: "Unknown function", Errors: []api.NerdGraphError{{Message: "Unknown function", Extensions: map[string]any{"errorClass": "INVALID_INPUT"}}}}
+	r, err := Compare(&fakeNRDB{err: map[string]error{"OrderPlaced": rejected}}, old, fresh, Options{})
+	require.NoError(t, err)
+	assert.Equal(t, Fails, r.Changes[0].Kind)
+	assert.Equal(t, "Unknown function", r.Changes[0].New.Failed)
+
+	_, err = Compare(&fakeNRDB{err: map[string]error{"OrderPlaced": io.ErrUnexpectedEOF}}, old, fresh, Options{})
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+}
+
+func TestAChartOnAnotherAccountIsNotRun(t *testing.T) {
+	db := &fakeNRDB{}
+	r, err := Compare(db, load(t, "old.json"), load(t, "new.json"), Options{Account: 2})
+	require.NoError(t, err)
+	assert.Empty(t, db.queries)
+	assert.Equal(t, BothFail, r.Changes[0].Kind)
+}
+
+func TestPairing(t *testing.T) {
+	c := func(id, page, title, q string) chart {
+		w := Widget{ID: id, Title: title}
+		w.RawConfiguration.NRQLQueries = []Query{{Query: q}}
+		return chart{page, w}
+	}
+	old := []chart{c("1", "A", "Errors", "x"), c("", "A", "Latency", "SELECT average(duration) FROM Transaction FACET name"), c("", "A", "Gone", "y")}
+	fresh := []chart{c("1", "A", "Error count", "x2"), c("", "A", "Latency p95", "SELECT average(duration) FROM Transaction FACET name LIMIT 20"), c("", "B", "New", "z")}
+	pairs, removed, added := pair(old, fresh)
+	require.Len(t, pairs, 2)
+	assert.Equal(t, "Error count", pairs[0][1].Title, "by id")
+	assert.Equal(t, "Latency p95", pairs[1][1].Title, "renamed with a similar query on the same page")
+	assert.Equal(t, "Gone", removed[0].Title)
+	assert.Equal(t, "New", added[0].Title)
+}
+
+func TestJudge(t *testing.T) {
+	for want, pair := range map[Kind][2]string{
+		Same:      {`{"results":[{"facet":"a","n":1}]}`, `{"results":[{"facet":"a","n":1.005}]}`},
+		Labels:    {`{"results":[{"facet":"a","n":1}]}`, `{"results":[{"facet":"b","n":1}]}`},
+		Blanks:    {`{"results":[{"facet":"a","n":0,"m":3}]}`, `{"results":[{"facet":"a","n":null,"m":3}]}`},
+		Columns:   {`{"results":[{"facet":"a","n":1}]}`, `{"results":[{"facet":"a","n":1,"m":2}]}`},
+		Measures:  {`{"results":[{"facet":"a","n":1}]}`, `{"results":[{"facet":"a","m":5}]}`},
+		Numbers:   {`{"results":[{"facet":"a","n":1}]}`, `{"results":[{"facet":"a","n":2}]}`},
+		Empties:   {`{"results":[{"n":1}]}`, `{"results":[{"n":0}]}`},
+		Fixed:     {`{"results":[]}`, `{"results":[{"n":3}]}`},
+		BothEmpty: {`{"results":[]}`, `{"results":[{"n":0}]}`},
+	} {
+		got, _ := judge(shape(rows(t, pair[0])), shape(rows(t, pair[1])))
+		assert.Equal(t, want, got, pair)
+	}
+	got, _ := judge(result{Failed: "x"}, result{Failed: "y"})
+	assert.Equal(t, BothFail, got)
+	got, text := judge(result{}, result{Failed: "y"})
+	assert.Equal(t, Fails, got)
+	assert.Equal(t, "The new query fails", text)
+}
+
+func TestShape(t *testing.T) {
+	s := shape(rows(t, `{"results":[
+		{"beginTimeSeconds":60,"facet":"a","median":{"50":4}},
+		{"beginTimeSeconds":0,"facet":"a","median":{"50":2}},
+		{"beginTimeSeconds":0,"facet":"b","median":{"50":6}}]}`))
+	assert.Equal(t, []point{{0, 4}, {60, 4}}, s.Points, "medians are averaged across facets, in time order")
+	s = shape(rows(t, `{"results":[{"facet":["prd",null],"env":"prd","p":{"50":1,"99":9}}]}`))
+	assert.Equal(t, []string{"prd", "(none)"}, s.Rows[0].Facet)
+	assert.Equal(t, []string{"p p50", "p p99"}, s.All, "a facet's alias is not a column")
+}
+
+func TestRenamesDoNotGuess(t *testing.T) {
+	a := shape(rows(t, `{"results":[{"facet":"x","expired":8,"timeouts":0,"abandoned":0}]}`))
+	b := shape(rows(t, `{"results":[{"facet":"x","claimed expired":8,"late":0,"early":0}]}`))
+	assert.Equal(t, [][2]string{{"expired", "claimed expired"}, {"abandoned or timeouts", "early or late"}}, renames(a, b))
+}
+
+func TestPeriod(t *testing.T) {
+	since, until := time.UnixMilli(1000), time.UnixMilli(2000)
+	assert.Equal(t, "SELECT count(*) FROM Log FACET x SINCE 1000 UNTIL 2000", Period("SELECT count(*)\n FROM Log FACET x", since, until))
+	assert.Equal(t, "SELECT count(*) FROM Log SINCE 1 day ago TIMESERIES UNTIL 2000", Period("SELECT count(*) FROM Log SINCE 1 day ago UNTIL 1 hour ago TIMESERIES", since, until))
+}
+
+func TestFill(t *testing.T) {
+	d := Dashboard{Variables: []Variable{{Name: "env", ReplacementStrategy: "STRING"}, {Name: "n", ReplacementStrategy: "NUMBER"}}}
+	d.Variables[0].DefaultValues = append(d.Variables[0].DefaultValues, struct {
+		Value struct {
+			String string `json:"string"`
+		} `json:"value"`
+	}{})
+	d.Variables[0].DefaultValues[0].Value.String = "it's"
+	assert.Equal(t, `x = 'it\'s' AND y LIKE '%'`, d.fill("x = {{env}} AND y IN ({{ n }})"))
+	assert.Equal(t, "y LIKE '%'", Dashboard{}.fill("y IN ({{all}})"))
+}
+
+func TestLabelerHidesOnlyMatchingFacets(t *testing.T) {
+	q := "SELECT count(*) FROM Log FACET capture(host, r'(?P<env>[a-z]+)-.*') AS 'Env', context.Fi, route"
+	assert.Equal(t, []string{"Env", "Fi", "route"}, facetNames(q))
+	label := labeler(q, regexp.MustCompile(`(?i)^fi$`), new(bool))
+	assert.Equal(t, "prd, Fi A, /orders", label([]string{"prd", "first-bank", "/orders"}))
+	assert.Equal(t, "prd, Fi B, /orders", label([]string{"prd", "second-bank", "/orders"}))
+	assert.Equal(t, "prd, Fi A, /refunds", label([]string{"prd", "first-bank", "/refunds"}))
+	assert.Equal(t, "prd, first-bank", labeler(q, nil, new(bool))([]string{"prd", "first-bank"}))
+}
+
+func TestCard(t *testing.T) {
+	db := &fakeNRDB{answers: map[string]string{
+		"FROM Order TIMESERIES": "orders-old.json", "FROM OrderPlaced": "orders-new.json",
+		"AS 'Declines'": "declines-old.json", "AS 'Declined payments'": "declines-new.json",
+	}}
+	r, err := Compare(db, load(t, "old.json"), load(t, "new.json"), Options{Account: 1, Since: time.Unix(0, 0), Until: time.Unix(7200, 0)})
+	require.NoError(t, err)
+	svg := Card(r, CardOptions{})
+	dec := xml.NewDecoder(strings.NewReader(svg))
+	for {
+		if _, err := dec.Token(); err != nil {
+			require.True(t, errors.Is(err, io.EOF), err)
+			break
+		}
+	}
+	assert.Contains(t, svg, ">Declines<")
+	assert.Contains(t, svg, ">Declined payments<")
+	assert.Contains(t, svg, "Was empty, now shows data")
+	assert.Contains(t, svg, "Added: Refund value")
+
+	r.Changes[0].Kind, r.Changes[0].Text = Numbers, "Numbers change"
+	r.Changes[0].New.Rows[0].Values["Declines"] = 9.0
+	r.Changes[0].Old.All, r.Changes[0].New.All = []string{"Declines"}, []string{"Declines"}
+	r.Changes[0].Old.Cols, r.Changes[0].New.Cols = []string{"Declines"}, []string{"Declines"}
+	assert.Contains(t, Card(r, CardOptions{}), "North &lt;1&gt;")
+	assert.NotContains(t, Card(r, CardOptions{Hide: regexp.MustCompile("store")}), "North")
+}

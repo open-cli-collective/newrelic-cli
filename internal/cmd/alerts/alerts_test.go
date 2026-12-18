@@ -7,11 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	statusfeed "github.com/piekstra/status-feed"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -128,29 +126,6 @@ func TestStatusFeedEndsWithTheExitCodeAndLeaksNothing(t *testing.T) {
 			assert.NotContains(t, feed, private)
 		}
 	}
-}
-
-func TestStatusFeedEndsIdleWhenInterrupted(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("STATUS_FEED_DIR", dir)
-	run, err := statusfeed.Start(statusfeed.Options{App: "nrq", Title: "test"})
-	require.NoError(t, err)
-	assert.Equal(t, 143, endInterrupted(run, syscall.SIGTERM))
-	assert.Contains(t, readFeed(t, dir), `"exit":143,"state":"idle"`)
-	run, err = statusfeed.Start(statusfeed.Options{App: "nrq", Title: "test"})
-	require.NoError(t, err)
-	assert.Equal(t, 130, endInterrupted(run, os.Interrupt))
-}
-
-func TestCheckWritableLeavesTheFileAlone(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "card.svg")
-	require.NoError(t, checkWritable(path))
-	assert.NoFileExists(t, path)
-	require.NoError(t, os.WriteFile(path, []byte("an older card"), 0o600))
-	require.NoError(t, checkWritable(path))
-	card, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "an older card", string(card))
 }
 
 func TestCompareFlags(t *testing.T) {

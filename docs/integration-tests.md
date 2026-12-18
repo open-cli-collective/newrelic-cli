@@ -99,6 +99,9 @@ New Relic opened (`SELECT * FROM NrAiIncident`) where you can.
 | List dashboards (table) | `nrq dashboards list` | Table with GUID, NAME, PAGES | [ ] |
 | ~~List dashboards (JSON)~~ | ~~`nrq dashboards list -o json`~~ | ~~Valid JSON array~~ | ~~[ ]~~ |
 | Get dashboard | `nrq dashboards get <guid>` | Dashboard details displayed | [ ] |
+| Compare, changed query | `nrq dashboards compare old.json new.json` | One row per chart whose query changed, with its result | [ ] |
+| Compare, card | `nrq dashboards compare old.json new.json --svg card.svg --hide '^fi$'` | The image opens in a browser, matches the rows, and shows no `fi` value | [ ] |
+| Compare, same file twice | `nrq dashboards compare d.json d.json` | `Nothing on the dashboard looks different` | [ ] |
 | ~~Get dashboard (JSON)~~ | ~~`nrq dashboards get <guid> -o json`~~ | ~~Valid JSON with pages/widgets~~ | ~~[ ]~~ |
 
 **Notes:**
@@ -291,7 +294,7 @@ each resource command, verify:
 | apps | 7 | | |
 | alerts policies | 4 | | |
 | alerts compare | 7 | | |
-| dashboards | 4 | | |
+| dashboards | 7 | | |
 | deployments | 5 | | |
 | entities | 4 | | |
 | logs rules | 10 | | |

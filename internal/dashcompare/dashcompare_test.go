@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/open-cli-collective/newrelic-cli/api"
+	"github.com/open-cli-collective/newrelic-cli/internal/nrql"
 )
 
 // fakeNRDB answers each query with the fixture whose key the query contains.
@@ -156,16 +157,32 @@ func TestRenamesDoNotGuess(t *testing.T) {
 func TestPeriod(t *testing.T) {
 	since, until := time.UnixMilli(1000), time.UnixMilli(2000)
 	for _, c := range []struct{ in, want string }{
-		{"SELECT count(*)\n FROM Log FACET x", "SELECT count(*)\n FROM Log FACET x SINCE 1000 UNTIL 2000"},
-		{"SELECT count(*) FROM Log SINCE 1 day ago UNTIL 1 hour ago TIMESERIES", "SELECT count(*) FROM Log SINCE 1 day ago TIMESERIES UNTIL 2000"},
-		{"SELECT count(*) FROM Log UNTIL 1 hour ago SINCE 1 day ago", "SELECT count(*) FROM Log SINCE 1 day ago UNTIL 2000"},
-		{"SELECT count(*) FROM Log WHERE message LIKE '%since%'", "SELECT count(*) FROM Log WHERE message LIKE '%since%' SINCE 1000 UNTIL 2000"},
-		{"SELECT filter(count(*), WHERE a = 1) FROM Log UNTIL now WHERE b = 'x  y'", "SELECT filter(count(*), WHERE a = 1) FROM Log WHERE b = 'x  y' SINCE 1000 UNTIL 2000"},
-		{`SELECT count(*) FROM Log WHERE m LIKE '%can\'t%' SINCE 1 day ago UNTIL 1 hour ago`, `SELECT count(*) FROM Log WHERE m LIKE '%can\'t%' SINCE 1 day ago UNTIL 2000`},
-		{"SELECT count(*) FROM Log -- don't\nSINCE 1 day ago", "SELECT count(*) FROM Log -- don't\nSINCE 1 day ago UNTIL 2000"},
+		{"SELECT count(*)\n FROM Log FACET x", "SELECT count(*)\n FROM Log FACET x\nSINCE 1000\nUNTIL 2000"},
+		{"SELECT count(*) FROM Log SINCE 1 day ago UNTIL 1 hour ago TIMESERIES", "SELECT count(*) FROM Log SINCE 1 day ago TIMESERIES\nUNTIL 2000"},
+		{"SELECT count(*) FROM Log UNTIL 1 hour ago SINCE 1 day ago", "SELECT count(*) FROM Log SINCE 1 day ago\nUNTIL 2000"},
+		{"SELECT count(*) FROM Log WHERE message LIKE '%since%'", "SELECT count(*) FROM Log WHERE message LIKE '%since%'\nSINCE 1000\nUNTIL 2000"},
+		{"SELECT filter(count(*), WHERE a = 1) FROM Log UNTIL now WHERE b = 'x  y'", "SELECT filter(count(*), WHERE a = 1) FROM Log WHERE b = 'x  y'\nSINCE 1000\nUNTIL 2000"},
+		{`SELECT count(*) FROM Log WHERE m LIKE '%can\'t%' SINCE 1 day ago UNTIL 1 hour ago`, "SELECT count(*) FROM Log WHERE m LIKE '%can\\'t%' SINCE 1 day ago\nUNTIL 2000"},
+		{"SELECT count(*) FROM Log -- don't\nSINCE 1 day ago", "SELECT count(*) FROM Log -- don't\nSINCE 1 day ago\nUNTIL 2000"},
+		{"SELECT count(*) FROM Log -- errors only", "SELECT count(*) FROM Log -- errors only\nSINCE 1000\nUNTIL 2000"},
+		{"SELECT count(*) FROM Log FACET fi -- x\n", "SELECT count(*) FROM Log FACET fi -- x\nSINCE 1000\nUNTIL 2000"},
 	} {
-		assert.Equal(t, c.want, Period(c.in, since, until), c.in)
+		got := Period(c.in, since, until)
+		assert.Equal(t, c.want, got, c.in)
+		words := clauseWords(got)
+		assert.Contains(t, words, "SINCE", c.in)
+		assert.Equal(t, "UNTIL", words[len(words)-1], c.in)
 	}
+}
+
+// clauseWords returns the clause keywords the shared reader finds, so a test can see that a
+// comment did not hide one.
+func clauseWords(q string) []string {
+	var w []string
+	for _, c := range nrql.Clauses(q) {
+		w = append(w, c.Word)
+	}
+	return w
 }
 
 func TestFill(t *testing.T) {
@@ -214,7 +231,7 @@ func TestAVariableFacetIsNamedByItsDefault(t *testing.T) {
 	q := d.fill("SELECT count(*) FROM Log WHERE who = {{who}} FACET {{groupBy}} SINCE 1 day ago")
 	assert.Equal(t, [][]string{{"tenantId"}}, facetNames(q))
 	assert.Equal(t, "tenantId A", newLabeler(regexp.MustCompile(`(?i)^tenantid$`)).of(q)([]string{"acme"}))
-	assert.Equal(t, `SELECT count(*) FROM Log WHERE who = 'O\'Brien' FACET tenantId SINCE 1 day ago UNTIL 2000`, Period(q, time.UnixMilli(1000), time.UnixMilli(2000)))
+	assert.Equal(t, `SELECT count(*) FROM Log WHERE who = 'O\'Brien' FACET tenantId SINCE 1 day ago`+"\nUNTIL 2000", Period(q, time.UnixMilli(1000), time.UnixMilli(2000)))
 }
 
 func TestLabelerHidesMatchingFacetsAndWhatItCannotName(t *testing.T) {

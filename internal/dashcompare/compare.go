@@ -160,9 +160,10 @@ func Period(q string, since, until time.Time) string {
 	b.WriteString(q[last:])
 	q = strings.TrimSpace(b.String())
 	if !hasSince {
-		q += fmt.Sprintf(" SINCE %d", since.UnixMilli())
+		q += fmt.Sprintf("\nSINCE %d", since.UnixMilli())
 	}
-	return q + fmt.Sprintf(" UNTIL %d", until.UnixMilli())
+	// Each clause goes on its own line, so a line comment at the end of the query cannot hide it.
+	return q + fmt.Sprintf("\nUNTIL %d", until.UnixMilli())
 }
 
 // similar reports whether at least 80% of two queries' words are shared (the Dice coefficient).

@@ -1,0 +1,14 @@
+name: build-platform
+description: Run the build-platform checks on macOS
+inputs:
+  parameters:
+    description: Matrix values
+    default: '{}'
+runs:
+  using: composite
+  steps:
+    - uses: open-cli-collective/.github/actions/go-build@v1
+      with:
+        go-version-file: go.mod
+
+  # The --to-command path runs cmd.exe on Windows; its tests only run there.

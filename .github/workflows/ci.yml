@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +31,11 @@ jobs:
           go-version-file: go.mod
 
   # The --to-command path runs cmd.exe on Windows; its tests only run there.
+  build-platform-macos:
+    uses: open-cli-collective/mac-relay/.github/workflows/build.yml@a7b2aa268a019092782bf5559c5aa0e85e011e23
+    with:
+      task: build-platform
+
   test-windows-secrets:
     runs-on: windows-latest
     steps:
@@ -41,7 +46,7 @@ jobs:
       - run: go test ./internal/secretout/... ./internal/cmd/keys/...
 
   build:                                   # required aggregate — stable bare name
-    needs: [build-platform, test-windows-secrets]
+    needs: [build-platform, build-platform-macos, test-windows-secrets]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

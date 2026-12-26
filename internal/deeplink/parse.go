@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/open-cli-collective/newrelic-cli/internal/nrql"
@@ -48,7 +49,16 @@ func ParseNRQLLink(link string) (LinkQuery, error) {
 	case 0:
 		return LinkQuery{}, fmt.Errorf("the link holds no NRQL query; a shortened link (onenr.io) or an issue link does not carry one")
 	case 1:
-		return found[0], nil
+		query := found[0]
+		// A query with no account of its own runs in the one the page is opened for.
+		if page := params.Get("platform[accountId]"); query.AccountID == 0 && params.Has("platform[accountId]") {
+			id, err := strconv.ParseInt(page, 10, 32)
+			if err != nil || id < 1 {
+				return LinkQuery{}, fmt.Errorf("the link names an account that is not an account ID: %q", page)
+			}
+			query.AccountID = int(id)
+		}
+		return query, nil
 	default:
 		return LinkQuery{}, fmt.Errorf("the link holds %d NRQL queries; expected one", len(found))
 	}
@@ -105,16 +115,16 @@ func isNRQL(text string) bool {
 func accountOf(query map[string]any) (int, error) {
 	var named []any
 	for _, key := range []string{"accountId", "initialAccountId"} {
-		if id := query[key]; id != nil {
+		if id, ok := query[key]; ok {
 			named = append(named, id)
 		}
 	}
-	switch ids := query["accountIds"].(type) {
-	case nil:
-	case []any:
+	if value, ok := query["accountIds"]; ok {
+		ids, isList := value.([]any)
+		if !isList || len(ids) == 0 {
+			ids = []any{value}
+		}
 		named = append(named, ids...)
-	default:
-		named = append(named, ids)
 	}
 
 	account := 0

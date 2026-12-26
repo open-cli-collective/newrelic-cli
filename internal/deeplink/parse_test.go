@@ -39,6 +39,17 @@ func TestParseNRQLLinkWithoutAccount(t *testing.T) {
 	assert.Equal(t, LinkQuery{NRQL: "FROM Log SELECT count(*)"}, got)
 }
 
+func TestParseNRQLLinkUsesThePagesAccountOnlyWhenTheQueryHasNone(t *testing.T) {
+	const page = "https://one.newrelic.com/x?platform%5BaccountId%5D=7654321&pane="
+	got, err := ParseNRQLLink(page + state(`{"nrql":"SELECT 1"}`))
+	require.NoError(t, err)
+	assert.Equal(t, 7654321, got.AccountID)
+
+	got, err = ParseNRQLLink(page + state(`{"nrql":"SELECT 1","accountId":1234567}`))
+	require.NoError(t, err)
+	assert.Equal(t, 1234567, got.AccountID)
+}
+
 func TestParseNRQLLinkRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ link, want string }{
 		"other host":                {"https://newrelic.com.example.com/x?pane=" + state(`{"nrql":"SELECT 1"}`), "not a New Relic link"},
@@ -46,6 +57,10 @@ func TestParseNRQLLinkRefuses(t *testing.T) {
 		"log search text":           {BuildLogDeepLink(1234567, `level:"ERROR"`, 0, 0), "holds no NRQL query"},
 		"cut short":                 {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1"}`)[:12], "cut short"},
 		"two queries":               {"https://one.newrelic.com/x?pane=" + state(`[{"nrql":"SELECT 1"},{"nrql":"SELECT 2"}]`), "holds 2 NRQL queries"},
+		"null account":              {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountId":null}`), "not an account ID"},
+		"empty account list":        {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountIds":[]}`), "not an account ID"},
+		"bad page account":          {"https://one.newrelic.com/x?platform%5BaccountId%5D=abc&pane=" + state(`{"nrql":"SELECT 1"}`), "not an account ID"},
+		"empty page account":        {"https://one.newrelic.com/x?platform%5BaccountId%5D=&pane=" + state(`{"nrql":"SELECT 1"}`), "not an account ID"},
 		"several accounts":          {"https://one.newrelic.com/x?pane=" + state(`{"query":"SELECT 1","accountIds":[1234567,7654321]}`), "several accounts"},
 		"conflicting accounts":      {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountId":1234567,"accountIds":[7654321]}`), "several accounts"},
 		"text account":              {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountId":"abc"}`), "not an account ID"},

@@ -884,6 +884,9 @@ nrq nrql query <nrql-query>
 | `--link` | Output a New Relic deep link URL instead of executing the query |
 | `--since` | Time range start, appended as SINCE clause (e.g., `7 days ago`, `2025-01-01`) |
 | `--until` | Time range end, appended as UNTIL clause (e.g., `now`, `2025-01-15`) |
+| `--from-link` | Run the query inside a New Relic link, such as an alert's View Query link. The link is decoded, never opened |
+| `--at` | Run the query as of a past time: every relative time in it, subqueries included, moves back to then. Takes a time with a zone (`2025-01-15T14:30Z`), `40 minutes ago`, or a Unix or Slack timestamp |
+| `--print` | Print the final query instead of executing it |
 
 **Examples:**
 ```bash
@@ -904,6 +907,12 @@ nrq nrql --link "SELECT count(*) FROM Transaction SINCE 1 hour ago"
 
 # Using --since flag (appends to query)
 nrq nrql "SELECT count(*) FROM Transaction" --since "7 days ago"
+
+# Get the rows an alert showed: its link's query, as of when it was sent
+nrq nrql --from-link "https://one.newrelic.com/launcher/..." --at "2025-01-15T14:30Z"
+
+# Read the query behind a link, to edit it before running it
+nrq nrql --from-link "https://one.newrelic.com/launcher/..." --print
 ```
 
 ---

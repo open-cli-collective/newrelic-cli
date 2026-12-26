@@ -64,23 +64,18 @@ func At(q string, at time.Time) (string, error) {
 	return apply(q, edits), nil
 }
 
-// levels finds each SELECT of q. Words at the same depth belong together until the query closes
-// the parentheses around them.
+// levels finds each SELECT of q. Its clauses are the words directly inside the same parentheses.
 func levels(q string) []*level {
-	var all, open []*level
+	var all []*level
+	byScope := map[int]*level{}
 	for _, w := range Words(q) {
-		for len(open) > 0 && open[len(open)-1].depth > w.Depth {
-			open = open[:len(open)-1]
-		}
-		var current *level
-		if n := len(open); n > 0 && open[n-1].depth == w.Depth {
-			current = open[n-1]
-		}
+		current := byScope[w.Scope]
 		switch w.Text {
 		case "SELECT", "FROM":
 			if current == nil {
 				current = &level{depth: w.Depth}
-				all, open = append(all, current), append(open, current)
+				byScope[w.Scope] = current
+				all = append(all, current)
 			}
 		case "SINCE":
 			if current != nil {

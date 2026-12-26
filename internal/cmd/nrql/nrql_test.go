@@ -3,13 +3,19 @@ package nrql
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/open-cli-collective/newrelic-cli/api"
+	"github.com/open-cli-collective/newrelic-cli/internal/cmd/root"
 	"github.com/open-cli-collective/newrelic-cli/internal/deeplink"
 )
 
@@ -83,4 +89,51 @@ func TestParseAt(t *testing.T) {
 	}
 	_, err = parseAt("2999-01-01T00:00Z")
 	assert.ErrorContains(t, err, "future")
+}
+
+// execute runs the command against a stub New Relic set to account 1234567, and returns the
+// request bodies it received.
+func execute(t *testing.T, args ...string) (requests []string, err error) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, string(body))
+		_, _ = w.Write([]byte(`{"data":{"actor":{"account":{"nrql":{"results":[]}}}}}`))
+	}))
+	defer server.Close()
+
+	client := api.NewWithConfig(api.ClientConfig{APIKey: "test", AccountID: "1234567"})
+	client.NerdGraphURL = server.URL
+	rootCmd := &cobra.Command{Use: "nrq", SilenceErrors: true, SilenceUsage: true}
+	register(rootCmd, &queryOptions{
+		Options: &root.Options{Stdout: io.Discard, Stderr: io.Discard},
+		client:  func() (*api.Client, error) { return client, nil },
+	})
+	rootCmd.SetArgs(args)
+	err = rootCmd.Execute()
+	return requests, err
+}
+
+func TestCommandRunsTheLinksQueryInItsAccountOnly(t *testing.T) {
+	const query = "SELECT count(*) FROM Log SINCE 1 hour ago"
+	for _, command := range [][]string{{"nrql"}, {"nrql", "query"}} {
+		requests, err := execute(t, append(command, "--from-link", deeplink.BuildNRQLDeepLink(1234567, query), "--at", "1700000000")...)
+		require.NoError(t, err)
+		require.Len(t, requests, 1)
+		assert.Contains(t, requests[0], "SINCE 1699996400000 UNTIL 1700000000000")
+
+		requests, err = execute(t, append(command, "--from-link", deeplink.BuildNRQLDeepLink(7654321, query))...)
+		assert.ErrorContains(t, err, "the link is for account 7654321, but nrq is set to account 1234567")
+		assert.Empty(t, requests)
+	}
+}
+
+func TestCommandRejectsEmptyFlags(t *testing.T) {
+	for _, command := range [][]string{{"nrql"}, {"nrql", "query"}} {
+		for _, flag := range []string{"--at", "--from-link"} {
+			requests, err := execute(t, append(command, "SELECT count(*) FROM Log SINCE 1 hour ago", flag+"=")...)
+			assert.ErrorContains(t, err, flag+" is empty")
+			assert.Empty(t, requests)
+		}
+	}
 }

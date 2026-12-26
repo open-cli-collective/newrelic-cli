@@ -30,6 +30,7 @@ func emitPassthroughJSON(w io.Writer, result interface{}) error {
 
 type queryOptions struct {
 	*root.Options
+	client   func() (*api.Client, error)
 	since    string
 	until    string
 	link     bool
@@ -53,7 +54,10 @@ func (o *queryOptions) addFlags(cmd *cobra.Command) {
 
 // Register adds the nrql commands to the root command
 func Register(rootCmd *cobra.Command, opts *root.Options) {
-	queryOpts := &queryOptions{Options: opts}
+	register(rootCmd, &queryOptions{Options: opts, client: opts.APIClient})
+}
+
+func register(rootCmd *cobra.Command, queryOpts *queryOptions) {
 
 	nrqlCmd := &cobra.Command{
 		Use:   "nrql [query]",
@@ -98,6 +102,9 @@ time given to --at must name its time zone.`,
   nrq nrql --from-link "https://one.newrelic.com/launcher/..." --print`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectEmptyFlags(cmd); err != nil {
+				return err
+			}
 			if len(args) == 0 && queryOpts.fromLink == "" {
 				return fmt.Errorf("query is required\n\nUsage:\n  nrq nrql \"<query>\"\n  nrq nrql query \"<query>\"\n\nDid you mean: nrq nrql query \"<your-query>\"?")
 			}
@@ -132,6 +139,9 @@ or via --since and --until flags which will be appended to your query.`,
 			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectEmptyFlags(cmd); err != nil {
+				return err
+			}
 			return runQuery(opts, args)
 		},
 	}
@@ -139,6 +149,17 @@ or via --since and --until flags which will be appended to your query.`,
 	opts.addFlags(cmd)
 
 	return cmd
+}
+
+// rejectEmptyFlags stops a script whose variable is unset, as in --at "$SENT_AT", from quietly
+// running a different query from the one it meant.
+func rejectEmptyFlags(cmd *cobra.Command) error {
+	for _, name := range []string{"at", "from-link"} {
+		if f := cmd.Flags().Lookup(name); f.Changed && strings.TrimSpace(f.Value.String()) == "" {
+			return fmt.Errorf("--%s is empty", name)
+		}
+	}
+	return nil
 }
 
 func runQuery(opts *queryOptions, args []string) error {
@@ -151,7 +172,7 @@ func runQuery(opts *queryOptions, args []string) error {
 		return nil
 	}
 
-	client, err := opts.APIClient()
+	client, err := opts.client()
 	if err != nil {
 		return err
 	}

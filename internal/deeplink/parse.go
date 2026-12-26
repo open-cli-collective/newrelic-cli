@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 
@@ -38,7 +39,9 @@ func ParseNRQLLink(link string) (LinkQuery, error) {
 			if err != nil {
 				return LinkQuery{}, fmt.Errorf("cannot decode the link's %s; it may be cut short: %w", name, err)
 			}
-			collect(state, &found)
+			if err := collect(state, &found); err != nil {
+				return LinkQuery{}, err
+			}
 		}
 	}
 	switch len(found) {
@@ -64,23 +67,32 @@ func decodeState(encoded string) (any, error) {
 }
 
 // collect adds every NRQL query in state to found, with the account named beside it.
-func collect(state any, found *[]LinkQuery) {
+func collect(state any, found *[]LinkQuery) error {
 	switch v := state.(type) {
 	case []any:
 		for _, item := range v {
-			collect(item, found)
+			if err := collect(item, found); err != nil {
+				return err
+			}
 		}
 	case map[string]any:
 		for key, value := range v {
 			text, isText := value.(string)
 			switch {
 			case !isText:
-				collect(value, found)
+				if err := collect(value, found); err != nil {
+					return err
+				}
 			case (key == "nrql" || key == "query" || key == "initialNrqlValue") && isNRQL(text):
-				*found = append(*found, LinkQuery{NRQL: text, AccountID: accountOf(v)})
+				account, err := accountOf(v)
+				if err != nil {
+					return err
+				}
+				*found = append(*found, LinkQuery{NRQL: text, AccountID: account})
 			}
 		}
 	}
+	return nil
 }
 
 func isNRQL(text string) bool {
@@ -88,16 +100,33 @@ func isNRQL(text string) bool {
 	return len(words) > 0 && (words[0].Text == "SELECT" || words[0].Text == "FROM" || words[0].Text == "WITH")
 }
 
-func accountOf(query map[string]any) int {
+// accountOf returns the one account a query is for, or 0 when the link names none. Anything else
+// is an error, since the query would otherwise run against the wrong data.
+func accountOf(query map[string]any) (int, error) {
+	var named []any
 	for _, key := range []string{"accountId", "initialAccountId"} {
-		if id, ok := query[key].(float64); ok {
-			return int(id)
+		if id := query[key]; id != nil {
+			named = append(named, id)
 		}
 	}
-	if ids, ok := query["accountIds"].([]any); ok && len(ids) == 1 {
-		if id, ok := ids[0].(float64); ok {
-			return int(id)
-		}
+	switch ids := query["accountIds"].(type) {
+	case nil:
+	case []any:
+		named = append(named, ids...)
+	default:
+		named = append(named, ids)
 	}
-	return 0
+
+	account := 0
+	for _, value := range named {
+		id, ok := value.(float64)
+		if !ok || id < 1 || id > math.MaxInt32 || id != math.Trunc(id) {
+			return 0, fmt.Errorf("the link names an account that is not an account ID: %v", value)
+		}
+		if account != 0 && account != int(id) {
+			return 0, fmt.Errorf("the link's query covers several accounts (%d and %d); nrq runs a query in one", account, int(id))
+		}
+		account = int(id)
+	}
+	return account, nil
 }

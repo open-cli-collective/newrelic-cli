@@ -35,6 +35,10 @@ func TestAtMovesEveryRelativeTime(t *testing.T) {
 			"SELECT count(*) FROM Log WHERE a IN (SELECT uniques(a) FROM Log WHERE b IN (SELECT uniques(b) FROM Log SINCE 2 hours ago) SINCE 1 hour ago) AND c IN (FROM Log SELECT uniques(c) SINCE 1 hour ago) SINCE 1 hour ago",
 			"SELECT count(*) FROM Log WHERE a IN (SELECT uniques(a) FROM Log WHERE b IN (SELECT uniques(b) FROM Log SINCE 1699992800000 UNTIL 1700000000000) SINCE 1699996400000 UNTIL 1700000000000) AND c IN (FROM Log SELECT uniques(c) SINCE 1699996400000 UNTIL 1700000000000) SINCE 1699996400000 UNTIL 1700000000000",
 		},
+		"subqueries with only an operator between": {
+			"SELECT (SELECT count(*) FROM Log SINCE 1 hour ago) / (SELECT count(*) FROM Log SINCE 2 hours ago) FROM Log SINCE 1 hour ago",
+			"SELECT (SELECT count(*) FROM Log SINCE 1699996400000 UNTIL 1700000000000) / (SELECT count(*) FROM Log SINCE 1699992800000 UNTIL 1700000000000) FROM Log SINCE 1699996400000 UNTIL 1700000000000",
+		},
 		"absolute times stay": {
 			"SELECT count(*) FROM Log SINCE '2023-11-01 00:00:00' UNTIL 1698900000000",
 			"SELECT count(*) FROM Log SINCE '2023-11-01 00:00:00' UNTIL 1698900000000",
@@ -54,9 +58,10 @@ func TestAtMovesEveryRelativeTime(t *testing.T) {
 
 func TestAtRefusesARangeItCannotPlace(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want string }{
-		"calendar range":         {"SELECT count(*) FROM Log SINCE last week", `cannot move SINCE "last week"`},
-		"until without since":    {"SELECT count(*) FROM Log UNTIL 1 hour ago", "UNTIL but no SINCE"},
-		"subquery without since": {"SELECT count(*) FROM Log WHERE a IN (SELECT uniques(a) FROM Log) SINCE 1 hour ago", "subquery has no SINCE"},
+		"calendar range":               {"SELECT count(*) FROM Log SINCE last week", `cannot move SINCE "last week"`},
+		"until without since":          {"SELECT count(*) FROM Log UNTIL 1 hour ago", "UNTIL but no SINCE"},
+		"subquery without since":       {"SELECT count(*) FROM Log WHERE a IN (SELECT uniques(a) FROM Log) SINCE 1 hour ago", "subquery has no SINCE"},
+		"second operand without since": {"SELECT (SELECT count(*) FROM Log SINCE 1 hour ago) / (SELECT count(*) FROM Log) FROM Log SINCE 1 hour ago", "subquery has no SINCE"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := At(tc.in, time.UnixMilli(1700000000000))

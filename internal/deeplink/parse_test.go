@@ -41,11 +41,16 @@ func TestParseNRQLLinkWithoutAccount(t *testing.T) {
 
 func TestParseNRQLLinkRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ link, want string }{
-		"other host":      {"https://newrelic.com.example.com/x?pane=" + state(`{"nrql":"SELECT 1"}`), "not a New Relic link"},
-		"no query":        {"https://radar-api.service.newrelic.com/accounts/1/issues/abc", "holds no NRQL query"},
-		"log search text": {BuildLogDeepLink(1234567, `level:"ERROR"`, 0, 0), "holds no NRQL query"},
-		"cut short":       {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1"}`)[:12], "cut short"},
-		"two queries":     {"https://one.newrelic.com/x?pane=" + state(`[{"nrql":"SELECT 1"},{"nrql":"SELECT 2"}]`), "holds 2 NRQL queries"},
+		"other host":                {"https://newrelic.com.example.com/x?pane=" + state(`{"nrql":"SELECT 1"}`), "not a New Relic link"},
+		"no query":                  {"https://radar-api.service.newrelic.com/accounts/1/issues/abc", "holds no NRQL query"},
+		"log search text":           {BuildLogDeepLink(1234567, `level:"ERROR"`, 0, 0), "holds no NRQL query"},
+		"cut short":                 {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1"}`)[:12], "cut short"},
+		"two queries":               {"https://one.newrelic.com/x?pane=" + state(`[{"nrql":"SELECT 1"},{"nrql":"SELECT 2"}]`), "holds 2 NRQL queries"},
+		"several accounts":          {"https://one.newrelic.com/x?pane=" + state(`{"query":"SELECT 1","accountIds":[1234567,7654321]}`), "several accounts"},
+		"conflicting accounts":      {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountId":1234567,"accountIds":[7654321]}`), "several accounts"},
+		"text account":              {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountId":"abc"}`), "not an account ID"},
+		"fractional account":        {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountId":1234567.5}`), "not an account ID"},
+		"account list is one value": {"https://one.newrelic.com/x?pane=" + state(`{"nrql":"SELECT 1","accountIds":"all"}`), "not an account ID"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ParseNRQLLink(tc.link)

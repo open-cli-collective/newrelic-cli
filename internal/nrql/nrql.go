@@ -4,12 +4,14 @@ package nrql
 
 import "strings"
 
-// Word is a bare word or a top-level comma of a query, upper-cased, with where it is and how
-// many parentheses it sits inside.
+// Word is a bare word or a top-level comma of a query, upper-cased, with where it is, how
+// many parentheses it sits inside, and which pair is the innermost: Scope is the same for words
+// directly inside the same pair, and 0 outside them all.
 type Word struct {
 	Text       string
 	Start, End int
 	Depth      int
+	Scope      int
 }
 
 // Opaque returns where the quoted text or comment that starts at i ends, or i when none does.
@@ -65,6 +67,7 @@ func Normalize(q string) string {
 func Words(q string) []Word {
 	var out []Word
 	depth := 0
+	scopes := []int{0}
 	for i := 0; i < len(q); {
 		if end, _ := Opaque(q, i); end > i {
 			i = end
@@ -74,19 +77,23 @@ func Words(q string) []Word {
 		switch {
 		case ch == '(':
 			depth++
+			scopes = append(scopes, i+1)
 			i++
 		case ch == ')':
 			depth--
+			if len(scopes) > 1 {
+				scopes = scopes[:len(scopes)-1]
+			}
 			i++
 		case ch == ',':
-			out = append(out, Word{",", i, i + 1, depth})
+			out = append(out, Word{",", i, i + 1, depth, scopes[len(scopes)-1]})
 			i++
 		case isWord(ch):
 			start := i
 			for i < len(q) && isWord(q[i]) {
 				i++
 			}
-			out = append(out, Word{strings.ToUpper(q[start:i]), start, i, depth})
+			out = append(out, Word{strings.ToUpper(q[start:i]), start, i, depth, scopes[len(scopes)-1]})
 		default:
 			i++
 		}
